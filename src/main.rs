@@ -874,17 +874,24 @@ fn cmd_doctor(json: bool) -> Result<i32> {
         Err(_) => false,
     };
 
-    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     let mem_mib = host_mem_mib();
     let kvm_present = std::path::Path::new("/dev/kvm").exists();
     let distro_images = list_cached_distro_images(&cache_root).unwrap_or_default();
 
     let mut warnings: Vec<String> = Vec::new();
     if !cache_writable {
-        warnings.push(format!("cache directory not writable: {}", cache_root.display()));
+        warnings.push(format!(
+            "cache directory not writable: {}",
+            cache_root.display()
+        ));
     }
     if distro_images.is_empty() {
-        warnings.push("no cached distro image; run `unkernel-rs fetch` before the first `exec`".to_string());
+        warnings.push(
+            "no cached distro image; run `unkernel-rs fetch` before the first `exec`".to_string(),
+        );
     }
 
     if json {
@@ -912,7 +919,11 @@ fn cmd_doctor(json: bool) -> Result<i32> {
                 .map(|m| format!(" · mem: {m} MiB"))
                 .unwrap_or_else(|| " · mem: unknown".to_string())
         );
-        println!("cache: {} (writable: {})", cache_root.display(), cache_writable);
+        println!(
+            "cache: {} (writable: {})",
+            cache_root.display(),
+            cache_writable
+        );
         println!("distro images cached: {}", distro_images.len());
         for img in &distro_images {
             println!(

@@ -190,6 +190,10 @@ unkernel-rs fetch
 # List downloaded distro images and their paths, including in offline sessions
 unkernel-rs images
 
+# Local readiness check (no network fetch): host/CPU/RAM, cache writability, cached images
+unkernel-rs doctor
+unkernel-rs doctor --json
+
 # Boot four vCPUs and check the number available to guest programs
 unkernel-rs exec --cpus 4 --mem 512 -- nproc
 
