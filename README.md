@@ -12,12 +12,16 @@ Boot a disposable Linux VM in **~185 ms** (**~51 MiB RAM**), mount your repo in 
 ### Install
 
 ```bash
-# Python (Linux x86_64/aarch64, macOS arm64, Windows x64 — Python 3.9+)
+# Python SDK + `unkernel-mcp` stdio entry (Linux x86_64/aarch64, macOS arm64, Windows x64, Python 3.9+).
+# The PyPI wheel embeds the VM for Python; it does NOT ship the `unkernel-rs` binary below.
 pip install unkernel-rs
 
-# Rust CLI & library
+# Rust CLI binary (`exec`, `shell`, `serve`, `bench`, `doctor`, ...) and library
 cargo install unkernel-rs
 cargo add unkernel-rs
+
+# Local readiness check (host/CPU/RAM, cache writability, cached images; no network download)
+unkernel-rs doctor
 ```
 
 ---
@@ -135,6 +139,7 @@ unkernel-rs replay ./tl diff-ram 0 1 --json
 - **Where it shines:** Unprivileged, zero-KVM, zero-Docker, cross-OS Linux sandboxing inside nested VMs, CI runners, Kubernetes pods, or developer laptops for AI agent tools, MCP servers, untrusted scripts, and security labs.
 - **Where other tools win:** Guest userspace runs via emulated `aarch64` + Cranelift JIT. Heavy `cargo build`, `webpack`, or video encoding jobs belong on `/dev/kvm` microVMs (`Firecracker`, `libkrun`) or native OS sandboxing (`nono` / Landlock).
 - **Upstream ABI & scope:** Pinned and SHA-256-verified to `unkernel v0.3.0-261130-3ef745b` (Alpine 3.24.4 / Linux 7.3.4+). Headless by design (no GPU/audio/evdev; use `port_forwards` + Xvfb/x11vnc if you want a remote desktop).
+- **Out of scope:** The guest is an emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD rootfs). It does **not** run Windows PE `.exe`/Wine, Android `.apk`/bionic apps, or x86_64 binaries; those need a Wine/Box64 layer or a KVM-capable hypervisor on real hardware. This crate isolates Linux workloads and agent/MCP servers, not a Windows-compatibility stack.
 
 ---
 

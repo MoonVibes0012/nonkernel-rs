@@ -2,6 +2,12 @@
 
 Notable changes to `unkernel-rs`. Full commit history and compare links are available on [GitHub Releases](https://github.com/NJannasch/unkernel-rs/releases).
 
+## [Unreleased]
+
+- **`doctor` readiness command:** `unkernel-rs doctor` (with `--json`) reports OS/arch, CPU count, host memory, cache-directory writability, cached distro images, and the informational `/dev/kvm` note. It performs no network download and exits 1 when the cache directory cannot be created or written.
+- **Install-path clarity:** `README.md` and `bindings/python/README.md` now state that the PyPI wheel provides the Python SDK plus the `unkernel-mcp` stdio entry only; the `unkernel-rs` CLI (`exec`, `shell`, `serve`, `bench`, `doctor`, ...) is installed from `cargo install unkernel-rs`.
+- **Scope documentation:** The README tradeoffs section explicitly states the guest is emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD) and does not run Windows PE/Wine, Android bionic/APK workloads, or x86_64 binaries; those require a Wine/Box64 layer or a KVM-capable hypervisor on real hardware.
+
 ## [v0.15.0] - 2026-12-24
 
 **Time-travel debugging & offline RAM forensics for sandboxed Linux VMs — diff live memory without booting a VM or needing KVM.**

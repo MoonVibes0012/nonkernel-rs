@@ -10,6 +10,10 @@ Powered by [`unkernel-rs`](https://github.com/NJannasch/unkernel-rs) and [`pithi
 pip install unkernel-rs
 ```
 
+> The wheel provides the Python SDK (`import unkernel_rs`) and the `unkernel-mcp` stdio entry.
+> The standalone `unkernel-rs` CLI (`exec`, `shell`, `serve`, `bench`, `doctor`) is built and
+> installed from Rust with `cargo install unkernel-rs`; it is not duplicated in the PyPI wheel.
+
 On first boot, `unkernel-rs` downloads and SHA-256-verifies the pinned `unkernel.wasm` + `alpine.erofs` (~26 MB) into your local cache and AOT-compiles a `.cwasm` image for ~1s warm boots.
 
 ## Quickstart

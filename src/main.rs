@@ -543,6 +543,14 @@ enum Commands {
         json: bool,
     },
 
+    /// Local readiness report: host/CPU/RAM, cache writability, cached images, KVM note.
+    /// No network fetch; exits 1 when the cache directory cannot be written.
+    Doctor {
+        /// Emit one JSON object instead of human lines
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Boot a multi-VM Linux network lab connected over an in-process virtual Layer-2 Ethernet switch
     Lab {
         #[command(flatten)]
@@ -757,6 +765,7 @@ fn run() -> Result<i32> {
             json,
         } => cmd_audit_pkg(vm, ecosystem, package, cmd, json),
         Commands::Bench { vm, json } => cmd_bench(vm, json),
+        Commands::Doctor { json } => cmd_doctor(json),
         Commands::Lab {
             vm,
             nodes,
@@ -845,6 +854,100 @@ fn cmd_images(cache_dir: Option<PathBuf>) -> Result<i32> {
         )?;
     }
     Ok(0)
+}
+
+/// Local readiness report (no network download): host/CPU/RAM, cache writability,
+/// cached distro images, and the informational KVM note. Exits 1 when the cache
+/// directory cannot be created or written.
+fn cmd_doctor(json: bool) -> Result<i32> {
+    let cache_root = default_cache_dir();
+    if let Err(e) = std::fs::create_dir_all(&cache_root) {
+        bail!("create cache dir {}: {e}", cache_root.display());
+    }
+
+    let probe = cache_root.join(".doctor-write-probe");
+    let cache_writable = match std::fs::write(&probe, b"ok") {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    };
+
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let mem_mib = host_mem_mib();
+    let kvm_present = std::path::Path::new("/dev/kvm").exists();
+    let distro_images = list_cached_distro_images(&cache_root).unwrap_or_default();
+
+    let mut warnings: Vec<String> = Vec::new();
+    if !cache_writable {
+        warnings.push(format!("cache directory not writable: {}", cache_root.display()));
+    }
+    if distro_images.is_empty() {
+        warnings.push("no cached distro image; run `unkernel-rs fetch` before the first `exec`".to_string());
+    }
+
+    if json {
+        println!(
+            "{{\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\",\"cpus\":{},\"mem_mib\":{},\"cache_dir\":\"{}\",\"cache_writable\":{},\"distro_images\":{},\"kvm_present\":{},\"warning_count\":{}}}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cpus,
+            mem_mib.unwrap_or(0),
+            cache_root.display(),
+            cache_writable,
+            distro_images.len(),
+            kvm_present,
+            warnings.len(),
+        );
+    } else {
+        println!("unkernel-rs doctor {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "host: {} {} · cpus: {}{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cpus,
+            mem_mib
+                .map(|m| format!(" · mem: {m} MiB"))
+                .unwrap_or_else(|| " · mem: unknown".to_string())
+        );
+        println!("cache: {} (writable: {})", cache_root.display(), cache_writable);
+        println!("distro images cached: {}", distro_images.len());
+        for img in &distro_images {
+            println!(
+                "  - {} · {:.1} MiB · {}",
+                img.release,
+                img.size_bytes as f64 / 1_048_576.0,
+                img.path.display()
+            );
+        }
+        println!(
+            "kvm: {} — informational only; this Wasmtime/Cranelift model runs without /dev/kvm.",
+            if kvm_present { "present" } else { "absent" }
+        );
+        println!(
+            "python: optional `pip install unkernel-rs` (entry `unkernel-mcp` / Python SDK); \
+             the `unkernel-rs` CLI comes from `cargo install unkernel-rs`."
+        );
+        if warnings.is_empty() {
+            println!("verdict: READY");
+        } else {
+            println!("verdict: READY (warnings)");
+            for warning in &warnings {
+                println!("  warning: {warning}");
+            }
+        }
+    }
+
+    Ok(if cache_writable { 0 } else { 1 })
+}
+
+fn host_mem_mib() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024)
 }
 
 #[allow(clippy::too_many_arguments)]
