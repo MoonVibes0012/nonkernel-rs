@@ -27,6 +27,13 @@ UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
 The insecure flag relaxes certificate-hostname verification only; downloaded
 artifacts are still rejected unless their SHA-256 matches the pinned constants.
 
+The default cache on this host resolves to `/runtime/cache/user/unkernel-rs`
+(see `doctor --json`). That directory can be reaped between sessions, so after
+a wipe an offline boot fails with a clear `unkernel.wasm not cached` message;
+re-run `fetch` (with the insecure-TLS flag behind a proxy) before using
+`--offline`. Point `UNKERNEL_RS_CACHE_DIR` at a durable directory to keep the
+kernel/rootfs across restarts.
+
 ## Local verification on this headless x86_64 VM
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
