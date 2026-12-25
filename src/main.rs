@@ -1321,6 +1321,7 @@ fn cmd_serve(vm_args: CommonVmArgs) -> Result<i32> {
             "enabled": sb.enabled,
             "landlock_abi": sb.landlock_abi,
             "net_blocked": sb.net_blocked,
+            "reason": sb.reason,
         },
         "monitor": {
             "audit": vm_args.audit,

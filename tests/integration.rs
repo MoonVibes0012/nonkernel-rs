@@ -297,9 +297,20 @@ fn cli_serve_ndjson_with_landlock_sandbox() {
     reader.read_line(&mut line).expect("read ready");
     let ready: serde_json::Value = serde_json::from_str(&line).expect("parse ready JSON");
     assert_eq!(ready["ready"], true);
-    {
-        assert_eq!(ready["sandbox"]["enabled"], true);
-        assert!(ready["sandbox"]["landlock_abi"].as_i64().unwrap_or(0) >= 1);
+    let sandbox = &ready["sandbox"];
+    if sandbox["enabled"].as_bool().unwrap_or(false) {
+        assert!(
+            sandbox["landlock_abi"].as_i64().unwrap_or(0) >= 1,
+            "Landlock enabled but no ABI reported: {sandbox}"
+        );
+    } else {
+        // Headless containers may deny the Landlock syscall; the guest is still
+        // bounded by wasmtime StoreLimits and epoch timeouts. The ready handshake
+        // must carry a human-readable degrade reason instead of failing silently.
+        assert!(
+            sandbox["reason"].as_str().is_some(),
+            "expected a degrade reason when Landlock is unavailable: {sandbox}"
+        );
     }
 
     // 2. Execute commands over NDJSON

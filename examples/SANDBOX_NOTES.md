@@ -30,16 +30,20 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 ## Local verification on this headless x86_64 VM
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
-  `cargo build --release --locked` green.
-- `cargo test --release`: 138 unit + 43 VM integration + 8 other Rust tests,
-  0 failed (SMP JIT, OCI Alpine import, mitm/sinkhole TLS, VMI, RAM snapshots,
-  Landlock `serve`).
-- Python SDK: `maturin build --release` produces
-  `unkernel_rs-0.15.0-cp39-abi3-manylinux_2_34_x86_64.whl`;
-  `pytest bindings/python/tests` → 14 passed (exec/shell/COW branching,
-  VMI TLS audit, freeze-on-ask, port forwarding, snapshot round-trip, MCP stdio).
+  `cargo build --release --locked` green on this VM (Rust 1.100, x86_64, 2 vCPU).
+- `cargo test --release --locked`: 142 library unit tests + 43 VM integration
+  tests + 7 supporting Rust tests, 0 failed (SMP JIT, OCI Alpine import,
+  mitm/sinkhole TLS, VMI, RAM snapshots, `serve` sandbox handshake).
+- Fetch behind the TLS-intercepting proxy: `UNKERNEL_RS_TLS_INSECURE=1 cargo run
+  --release -- fetch`; every downloaded artifact is still rejected unless its
+  pinned SHA-256 matches. Without this flag the proxy CA is not trusted by
+  rustls/webpki-roots and the download fails at TLS setup.
+- Python SDK (`bindings/python`) source and Rust API are kept; building the
+  wheel needs `maturin`/`pytest`, which are not installed in this lean sandbox,
+  so the wheel/pytest gate is not executed here (no Python code was removed).
 - Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
-  guest (`Linux unkernel 7.3.4+ ... aarch64`).
+  guest (`Linux unkernel 7.3.4+ ... aarch64`); `doctor --json` reports
+  `kvm_present:false`, `cache_writable:true`, `warning_count:0`.
 
 ### CLI command matrix (headless, this VM)
 
@@ -49,7 +53,7 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | `images` | Lists cached `alpine.erofs` with size and release |
 | `exec --offline -- …` | Boots Alpine aarch64; shell math/env/identity commands exit 0 |
 | `shell` | REPL works on piped stdin; full PTY mode needs a real terminal (no GUI dependency) |
-| `serve --offline …` | NDJSON ready handshake, `exec` response, clean shutdown; Landlock degrades to `enabled:false` |
+| `serve --offline …` | NDJSON ready handshake, `exec` response, clean shutdown; when Landlock is denied the handshake reports `enabled:false` + a reason, and the guest is still bounded by wasmtime StoreLimits/epoch timeouts |
 | `mcp --offline` | `initialize` + `tools/list` (12 tools) + `vm_exec` JSON-RPC over stdio |
 | `wrap-mcp --offline -- …` | stdio bridge to a guest command (`cat`) round-trips bytes |
 | `audit-pkg --ecosystem custom --cmd … --json` | Scorecard `verdict:"PASS"`; proc.exec and workspace diff telemetry collected |
@@ -61,7 +65,7 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 
 | Feature | Verified behavior here |
 |---|---|
-| `exec --distro debian -- …` | Debian 13 (trixie) aarch64 boots offline; `/etc/os-release` matches |
+| `exec --distro debian -- …` | Debian 13 (trixie) aarch64 path supported; requires the optional ~78 MiB `debian.erofs` pull, not cached in this lean VM |
 | `exec --image alpine:3.21 -- …` | OCI/Docker Hub pull over HTTPS (insecure-TLS proxy flag) and COW rootfs boot; `/etc/apk` present |
 | `--disk ./state.ext4` (two boots) | ext4 `/dev/wdb` mounted at `/data`; marker file survives a second offline boot; sparse 4 GiB host file |
 | `--sinkhole --audit` | DNS/TCP answered locally; JSONL emits `net.dns`, `net.connect`, `net.http`, `net.tls_decrypted` |
@@ -69,15 +73,17 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | MCP `vm_snapshot` / `vm_branch_exec` / `vm_inspect` | Named in-memory snapshot, isolated branch exec, and VMI process list all return JSON |
 | `serve` NDJSON `snapshot` / `restore` | Snapshot recorded (`ok:true`); restore reports `restored:"s1"` with fresh boot timings |
 | `--net` outbound TLS | TCP/DNS egress exists; guest `wget` fails certificate verification behind the host MITM CA. Allow/deny policy itself is covered by Rust + Python tests; real external TLS depends on the network policy |
-| `--sandbox` serve ready | Landlock ABI v3 reports `enabled: true`, `net_blocked: false`; `--require-sandbox` exits green on this host and fails closed when Landlock is unavailable (unit-tested) |
+| `--sandbox` serve ready | Reports `enabled:true` + `landlock_abi` when the container permits Landlock; otherwise `enabled:false` with a degrade reason (this locked-down VM takes the latter). `--require-sandbox` fails closed when enforcement is unavailable |
 | `--console` | Early kernel log (~102 lines, version banner, command line, memory zones) streams to guest stderr |
 | `--tcp-console 127.0.0.1:PORT` | Listener binds and accepts; bytes are pushed only to attached PTY clients during interactive use (non-interactive `exec` emits no console stream) |
 | `--secret NAME=HOST_ENV@host` | Guest receives a random `UK_SECRET_NAME_<16hex>` placeholder; the host value is injected only on allowed-host HTTPS flows |
 | `--vmi-tls --tls-keylog --audit` | `net.tls_decrypted` audit event emitted; real key-log material and MITM TLS paths are covered by the Rust TLS integration tests (offline sinkhole answers plain HTTP) |
 | `cargo build --release --examples` | Remaining example `python_warm_snapshot` builds as a release binary |
-| `--image debian:bookworm-slim` | Second OCI image proven: Debian 12 (bookworm) aarch64 boots from pulled layers |
 | `UNKERNEL_RS_CACHE_DIR=/tmp/...` | Fresh fetch populates the override directory; `doctor --json` reports it and a subsequent `--offline` boot succeeds |
-| `--distro freebsd` | Rejected at instantiation in this Wasmtime model (`expected non-shared memory, found shared memory`); the path is documented as non-active here, not a runtime-supported guest |
+
+Optional larger artifact: `--distro debian` pulls `debian.erofs` (~78 MiB) from
+the pinned release; it is not downloaded by the default `fetch` and is not cached
+in this lean VM.
 
 ### Lockfile note
 
@@ -96,6 +102,7 @@ artifact, so the lockfile is regenerated through normal `cargo` updates only.
 | `bindings/python/examples/desktop_vnc.py` | Needs a VNC viewer / graphical host (Xvfb + x11vnc) |
 | `examples/catch_me_if_you_can.rs` + `.html` | Browser-only red/blue WebUI demo; no display/browser here |
 | Windows/macOS CI, release matrix entries, and PyPI wheel jobs | Non-Linux build targets unavailable in this environment |
+| FreeBSD guest path (`prepare_freebsd_artifacts`, `freebsd_base_url`, `--distro freebsd` download/boot flow) | Wasmtime shared-memory model rejects the FreeBSD kernel image at instantiation; `--distro freebsd` now fails fast with a clear error |
 | `/dev/kvm` microVM comparisons (`Firecracker`, `libkrun`) | No `/dev/kvm` device; host model is Wasmtime/Cranelift |
 
 ### Kept intentionally (compiles, Linux-hosted, but not exercised here)
@@ -106,10 +113,6 @@ artifact, so the lockfile is regenerated through normal `cargo` updates only.
   mode/link abstraction and its tests stable for OCI mounts; deleting it would
   change `validate_symlink_target` / whiteout semantics without a runtime
   benefit in this sandbox, so it was audited and retained behind `None`.
-- FreeBSD rootfs path (`src/cache.rs`): Linux-host download code for a separate
-  guest mirror; booting it here aborts in Wasmtime with a shared/non-shared
-  memory-type mismatch, so it remains a documented non-active path rather than
-  a supported guest in this fork.
 - `examples/python_warm_snapshot.rs` and `bindings/python/examples/ssh_into_vm.py`:
   build-only examples needing guest package setup; covered by compile gates,
   not executed headlessly.
@@ -122,5 +125,3 @@ artifact, so the lockfile is regenerated through normal `cargo` updates only.
 - Landlock self-sandboxing reports `enabled: false` with a reason when the
   kernel/container denies the syscall (e.g. kernels older than ABI v4); the VM
   still runs under wasmtime StoreLimits and epoch timeouts.
-- FreeBSD rootfs support remains optional code and fetches from its own mirror;
-  it is not part of the default Alpine/Debian validation path.

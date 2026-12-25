@@ -29,7 +29,7 @@ unkernel-rs doctor
 ## Why `unkernel-rs`?
 
 - **Draft-mode workspaces (`:cow`):** Mount host folders in an in-memory Copy-on-Write overlay — review diffs, commit the good edits, or discard everything.
-- **Run Docker Hub & OCI images without Docker (`--image`):** Pull and run any `linux/arm64` image (`alpine:3.21`, `ubuntu:24.04`, `python:3.13-alpine`, `node:22-alpine`) over HTTPS with zero Docker daemon — plus native `--distro alpine`, `debian`, and `freebsd`.
+- **Run Docker Hub & OCI images without Docker (`--image`):** Pull and run any `linux/arm64` image (`alpine:3.21`, `ubuntu:24.04`, `python:3.13-alpine`, `node:22-alpine`) over HTTPS with zero Docker daemon — plus native `--distro alpine` and `--distro debian`.
 - **Live-RAM checkpoints (`ram_snapshot`) & `< 1 ms` warm pools (`VmPool`):** Save a running VM's memory & `/tmp` state to a ~5 MB file and resume in ~40 ms, or keep pre-warmed branches ready for `< 1 ms` acquire.
 - **Parallel Linux workloads** can use 1–16 vCPUs. The default is one. Set `--cpus 4` in the CLI, `Vm(cpus=4)` in Python, or `VmConfig { cpus: 4, ..Default::default() }` in Rust. Live-RAM checkpoints restore the saved CPU count.
 - **Sandbox untrusted MCP servers (`wrap-mcp`):** Lock third-party `npx` / `uvx` stdio MCP servers inside an air-gapped or domain-allowlisted micro-VM.
@@ -139,7 +139,7 @@ unkernel-rs replay ./tl diff-ram 0 1 --json
 - **Where it shines:** Unprivileged, zero-KVM, zero-Docker, cross-OS Linux sandboxing inside nested VMs, CI runners, Kubernetes pods, or developer laptops for AI agent tools, MCP servers, untrusted scripts, and security labs.
 - **Where other tools win:** Guest userspace runs via emulated `aarch64` + Cranelift JIT. Heavy `cargo build`, `webpack`, or video encoding jobs belong on `/dev/kvm` microVMs (`Firecracker`, `libkrun`) or native OS sandboxing (`nono` / Landlock).
 - **Upstream ABI & scope:** Pinned and SHA-256-verified to `unkernel v0.3.0-261130-3ef745b` (Alpine 3.24.4 / Linux 7.3.4+). Headless by design (no GPU/audio/evdev).
-- **Out of scope:** The guest is an emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD rootfs). It does **not** run Windows PE `.exe`/Wine, Android `.apk`/bionic apps, or x86_64 binaries; those need a Wine/Box64 layer or a KVM-capable hypervisor on real hardware. This crate isolates Linux workloads and agent/MCP servers, not a Windows-compatibility stack.
+- **Out of scope:** The guest is an emulated `aarch64` Linux userspace (Alpine/Debian rootfs). It does **not** run FreeBSD kernels, Windows PE `.exe`/Wine, Android `.apk`/bionic apps, or x86_64 binaries; those need a separate kernel/hypervisor stack or KVM-capable hardware. This crate isolates Linux workloads and agent/MCP servers, not a multi-kernel compatibility layer.
 
 ### Headless sandbox / CI compatibility
 
@@ -235,9 +235,8 @@ unkernel-rs exec --sandbox --net --allow-host alpinelinux.org \
   --disk ./state.ext4 -u root -- apk add --no-cache jq
 unkernel-rs exec --sandbox --offline --disk ./state.ext4 --disk-snapshot -- jq --version
 
-# Boot Debian 13, FreeBSD 16, or any Docker Hub / OCI image (--image)
+# Boot Debian 13, or any Docker Hub / OCI image (--image)
 unkernel-rs exec --distro debian --mem 384 -- uname -a
-unkernel-rs exec --distro freebsd --tcp-console 127.0.0.1:2323 -- true
 unkernel-rs exec --image alpine:3.21 -- cat /etc/os-release
 
 # Hard epoch timeout, interactive PTY shell, or multi-VM virtual L2 switch lab (--pcap)
@@ -247,7 +246,7 @@ unkernel-rs lab --node web --node client --pcap ./lab.pcapng \
   --run "client:ping -c 2 -W 2 web" --run "cut:web" --run "reconnect:web" --run "macs"
 ```
 
-The CLI and Python share a per-user cache. Set `UNKERNEL_RS_CACHE_DIR` to change it, or use `images --cache-dir PATH` to inspect another cache. To mirror runtime downloads through an internal artifact server (while keeping SHA-256 verification active), set `UNKERNEL_RS_ARTIFACT_BASE_URL` to your mirror base URL. The default Linux bundle and FreeBSD kernel and root disk have built-in SHA-256 pins. For another Linux release, set `UNKERNEL_RS_BUNDLE_SHA256` to its independently verified digest, or supply a trusted local `--bundle`. For a distro image outside the pinned Alpine and Debian releases, set `UNKERNEL_RS_DISTRO_SHA256` to its independently verified digest or pass a trusted `--distro-file`.
+The CLI and Python share a per-user cache. Set `UNKERNEL_RS_CACHE_DIR` to change it, or use `images --cache-dir PATH` to inspect another cache. To mirror runtime downloads through an internal artifact server (while keeping SHA-256 verification active), set `UNKERNEL_RS_ARTIFACT_BASE_URL` to your mirror base URL. The default Linux bundle and pinned Alpine/Debian root disks have built-in SHA-256 pins. For another Linux release, set `UNKERNEL_RS_BUNDLE_SHA256` to its independently verified digest, or supply a trusted local `--bundle`. For a distro image outside the pinned Alpine and Debian releases, set `UNKERNEL_RS_DISTRO_SHA256` to its independently verified digest or pass a trusted `--distro-file`.
 
 Compiled kernels are authenticated with a per-user key held outside the artifact cache. If the key is unavailable or a cache entry fails verification, the host compiles from Wasm. Single-CPU and multi-CPU kernels have separate entries. Use `--no-disk-cache` or `Vm(no_disk_cache=True)` for in-process reuse only.
 
@@ -292,7 +291,7 @@ unkernel-rs serve --sandbox --audit \
 </details>
 
 <details>
-<summary><strong>Benchmarks &amp; Multi-Kernel Support (Linux x86_64, OpenZFS, FreeBSD, OpenBSD)</strong></summary>
+<summary><strong>Benchmarks &amp; Host support (Linux x86_64/ARM64 headless)</strong></summary>
 
 Reproduce locally with `unkernel-rs bench` (Linux `x86_64` host, Alpine 3.24.4 / Linux 7.3.4+ `aarch64`, 128 MiB guest):
 
@@ -305,7 +304,7 @@ Reproduce locally with `unkernel-rs bench` (Linux `x86_64` host, Alpine 3.24.4 /
 | Peak host RSS (single VM) | **231.9 MiB** | **51–73 MiB** (**3.2× less RAM**) |
 | `seq 50000 \| sort -r` (JIT ON / OFF) | **1,340 ms** (V8) | **2,419 ms** / **4,228 ms** (**1.75×** Cranelift JIT speedup) |
 
-Also verified via `--bundle` with **Linux `x86_64`** (`@JeremySu0818`), **Linux + OpenZFS**, **FreeBSD 16.0-CURRENT**, and **OpenBSD 8.0-current** (`tsirysndr/unkernel-assets`).
+Host builds target Linux `x86_64` and `aarch64`; guests are Alpine 3.24.4 / Debian 13 `aarch64` Linux rootfs on the pinned kernel.
 
 </details>
 

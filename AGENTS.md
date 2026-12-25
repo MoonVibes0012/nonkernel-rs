@@ -5,11 +5,14 @@ Native Rust + `wasmtime` host library and CLI for [`pithings/unkernel`](https://
 ## Fork scope (Linux headless sandbox)
 
 This fork targets a headless Linux x86_64 agent sandbox: no display, browser,
-`/dev/kvm`, Docker, or non-Linux runner. Removed: Windows/macOS code paths and CI
-jobs (`windows-sys`, platform extern/console blocks, non-Linux release & wheel
-matrices), GUI-only assets (`bindings/python/examples/desktop_vnc.py`,
-`examples/catch_me_if_you_can.rs/.html`), and desktop-only docs. The Linux CLI,
-library, Python SDK, and Linux guest paths remain; see `examples/SANDBOX_NOTES.md`.
+`/dev/kvm`, Docker, root, or non-Linux runner. Removed: Windows/macOS code
+paths and CI jobs (`windows-sys`, platform extern/console blocks, non-Linux
+release & wheel matrices), GUI-only assets (`bindings/python/examples/desktop_vnc.py`,
+`examples/catch_me_if_you_can.rs/.html`), desktop-only docs, and the FreeBSD
+guest path (`prepare_freebsd_artifacts`, `freebsd_base_url`, `--distro freebsd`
+download/boot flow) — the Wasmtime shared-memory model rejects that kernel;
+`--distro freebsd` now fails fast with a clear error. The Linux CLI, library,
+Python SDK, and Linux guest paths remain; see `examples/SANDBOX_NOTES.md`.
 
 ## Architecture
 

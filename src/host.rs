@@ -3630,35 +3630,30 @@ impl Vm {
             .context("boot instance failed to initialize")
             .inspect_err(|_| state.stop_workers(1))?;
 
-        // Wait for guest kwtty readiness by running `true` (skip for non-Linux kernels like FreeBSD
-        // that boot directly to serial/TCP console without kwbox/kwtty).
-        let is_freebsd = cfg.distro.as_deref() == Some("freebsd");
-        if !is_freebsd {
-            // On SMP, Linux may continue booting after a CPU bring-up failure.
-            // Verify the actual online set in the same kwtty readiness round trip.
-            let mut ready_probe = if cfg.cpus > 1 {
-                ExecOptions::new("cat", ["/sys/devices/system/cpu/online"])
-            } else {
-                ExecOptions::new("true", Vec::<String>::new())
-            };
-            ready_probe.timeout_ms = Some(
-                cfg.vm_timeout
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(30_000),
-            );
-            let probe = exec_subprocess(&vsock, &ready_probe)
-                .context("guest failed to reach kwtty readiness")
-                .inspect_err(|_| state.stop_workers(1))?;
-            if cfg.cpus > 1 {
-                let online = probe.stdout_lossy();
-                if probe.exit_code != Some(0) || online.trim() != format!("0-{}", cfg.cpus - 1) {
-                    state.stop_workers(1);
-                    bail!(
-                        "requested {} vCPUs, Linux reports online CPUs {:?}. Check guest RAM and SMP kernel support",
-                        cfg.cpus,
-                        online.trim()
-                    );
-                }
+        // Wait for guest kwtty readiness by running `true`. On SMP, Linux may continue booting
+        // after a CPU bring-up failure, so verify the actual online set in the same round trip.
+        let mut ready_probe = if cfg.cpus > 1 {
+            ExecOptions::new("cat", ["/sys/devices/system/cpu/online"])
+        } else {
+            ExecOptions::new("true", Vec::<String>::new())
+        };
+        ready_probe.timeout_ms = Some(
+            cfg.vm_timeout
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(30_000),
+        );
+        let probe = exec_subprocess(&vsock, &ready_probe)
+            .context("guest failed to reach kwtty readiness")
+            .inspect_err(|_| state.stop_workers(1))?;
+        if cfg.cpus > 1 {
+            let online = probe.stdout_lossy();
+            if probe.exit_code != Some(0) || online.trim() != format!("0-{}", cfg.cpus - 1) {
+                state.stop_workers(1);
+                bail!(
+                    "requested {} vCPUs, Linux reports online CPUs {:?}. Check guest RAM and SMP kernel support",
+                    cfg.cpus,
+                    online.trim()
+                );
             }
         }
         let ready_ms = t_boot.elapsed().as_millis() as u64;
