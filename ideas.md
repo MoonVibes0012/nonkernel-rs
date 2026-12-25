@@ -38,7 +38,9 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
   (`network_tx_bytes` / `network_rx_bytes`) plus a top-10 per-target breakdown
   (`network_connections`, sorted by bytes) from `net.close` records; the human
   report prints a total `net io` line and up to five `host:port` targets.
-  Remaining optional follow-up: frozen-time accounting in the verdict.
+  Shipped: frozen-time accounting — `summary.frozen_ms` sums
+  `vm.resumed.paused_ms` events and the human report prints a
+  `freeze : host-paused N ms` line when the VM was paused.
 
 ### 3. Direct OCI Image Support (`--image <ref>`) — *Implemented*
 - Shipped in `src/oci.rs` + `src/main.rs`: Registry v2 pull with per-layer size/SHA-256 verification, gzip/tar unpack with whiteouts, cached private rootfs, and verified on `alpine:3.21` and `debian:bookworm-slim` in this fork.

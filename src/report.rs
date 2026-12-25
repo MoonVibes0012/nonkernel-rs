@@ -95,6 +95,7 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
     let mut proc_execs = 0usize;
     let mut net_tx_bytes: u64 = 0;
     let mut net_rx_bytes: u64 = 0;
+    let mut frozen_ms: u64 = 0;
     let mut net_conn: std::collections::BTreeMap<(String, u16), (u64, u64, u32)> =
         std::collections::BTreeMap::new();
 
@@ -143,6 +144,9 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
                 entry.0 += tx;
                 entry.1 += rx;
                 entry.2 += 1;
+            }
+            "vm.resumed" => {
+                frozen_ms += ev.get("paused_ms").and_then(|v| v.as_u64()).unwrap_or(0);
             }
             _ => {}
         }
@@ -208,6 +212,7 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
     );
     summary.insert("network_tx_bytes".into(), Value::from(net_tx_bytes));
     summary.insert("network_rx_bytes".into(), Value::from(net_rx_bytes));
+    summary.insert("frozen_ms".into(), Value::from(frozen_ms));
     summary.insert(
         "network_connections".into(),
         Value::Array(network_connections),
@@ -409,6 +414,14 @@ pub fn render_human_report(report: &Value) -> String {
         ));
     }
 
+    let frozen = summary
+        .get("frozen_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if frozen > 0 {
+        lines.push(format!("freeze  : host-paused {frozen} ms"));
+    }
+
     if let Some(diffs) = report.get("workspace_diffs").and_then(|v| v.as_array()) {
         for d in diffs {
             let len = |k: &str| {
@@ -556,5 +569,18 @@ mod tests {
         let text = render_human_report(&out);
         assert!(text.contains("example.com:443"));
         assert!(text.contains("9.9.9.9:53"));
+    }
+
+    #[test]
+    fn report_sums_frozen_time_from_resume_events() {
+        let mut input = base(Some(0));
+        input.events = vec![
+            json!({"event": "vm.resumed", "paused_ms": 120}),
+            json!({"event": "vm.resumed", "paused_ms": 80}),
+        ];
+        let out = build_exec_report(&input);
+        assert_eq!(out["summary"]["frozen_ms"], 200);
+        let text = render_human_report(&out);
+        assert!(text.contains("host-paused 200 ms"));
     }
 }
