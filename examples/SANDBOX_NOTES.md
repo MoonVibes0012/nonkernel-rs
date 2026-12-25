@@ -57,6 +57,19 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | `lab --nodes 1 --run stats --run macs --json` | Switch0 node boots; port stats and MAC table emitted and exits 0 |
 | `replay <dir> list / inspect / diff-ram` | Records boot + exec `.ukram` steps; inspect metadata and offline RAM diff JSON work |
 
+### Advanced feature checks (this VM)
+
+| Feature | Verified behavior here |
+|---|---|
+| `exec --distro debian -- …` | Debian 13 (trixie) aarch64 boots offline; `/etc/os-release` matches |
+| `exec --image alpine:3.21 -- …` | OCI/Docker Hub pull over HTTPS (insecure-TLS proxy flag) and COW rootfs boot; `/etc/apk` present |
+| `--disk ./state.ext4` (two boots) | ext4 `/dev/wdb` mounted at `/data`; marker file survives a second offline boot; sparse 4 GiB host file |
+| `--sinkhole --audit` | DNS/TCP answered locally; JSONL emits `net.dns`, `net.connect`, `net.http`, `net.tls_decrypted` |
+| `-p 127.0.0.1:HOST:GUEST` publish | Host TCP listener forwards into the guest; guest `nc` response reaches the host client |
+| MCP `vm_snapshot` / `vm_branch_exec` / `vm_inspect` | Named in-memory snapshot, isolated branch exec, and VMI process list all return JSON |
+| `serve` NDJSON `snapshot` / `restore` | Snapshot recorded (`ok:true`); restore reports `restored:"s1"` with fresh boot timings |
+| `--net` outbound TLS | TCP/DNS egress exists; guest `wget` fails certificate verification behind the host MITM CA. Allow/deny policy itself is covered by Rust + Python tests; real external TLS depends on the network policy |
+
 ## Removed: unusable in a display-less, Linux-only sandbox
 
 | Removed item | Blocker in this sandbox |
@@ -67,6 +80,20 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | `examples/catch_me_if_you_can.rs` + `.html` | Browser-only red/blue WebUI demo; no display/browser here |
 | Windows/macOS CI, release matrix entries, and PyPI wheel jobs | Non-Linux build targets unavailable in this environment |
 | `/dev/kvm` microVM comparisons (`Firecracker`, `libkrun`) | No `/dev/kvm` device; host model is Wasmtime/Cranelift |
+
+### Kept intentionally (compiles, Linux-hosted, but not exercised here)
+
+- `src/oci/metadata.rs` and the `image_metadata` option threaded through
+  `fs9p.rs`: production always supplies `None` on Linux (native filesystem
+  modes/symlinks are used directly). The dormant store exists to keep the COW
+  mode/link abstraction and its tests stable for OCI mounts; deleting it would
+  change `validate_symlink_target` / whiteout semantics without a runtime
+  benefit in this sandbox, so it was audited and retained behind `None`.
+- FreeBSD rootfs path (`src/cache.rs`): Linux-host download/boot code for a
+  separate guest mirror; not fetched by the default Alpine/Debian flow.
+- `examples/python_warm_snapshot.rs` and `bindings/python/examples/ssh_into_vm.py`:
+  build-only examples needing guest package setup; covered by compile gates,
+  not executed headlessly.
 
 ## Platform notes
 
