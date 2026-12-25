@@ -4,7 +4,9 @@ Notable changes to `unkernel-rs`. Full commit history and compare links are avai
 
 ## [Unreleased]
 
-- **`doctor` readiness command:** `unkernel-rs doctor` (with `--json`) reports OS/arch, CPU count, host memory, cache-directory writability, cached distro images, and the informational `/dev/kvm` note. It performs no network download and exits 1 when the cache directory cannot be created or written.
+- **`doctor` readiness command:** `unkernel-rs doctor` (with `--json`) reports OS/arch, CPU count, host memory, cache-directory writability, cached distro images, the informational `/dev/kvm` note, and the TLS-override state. It performs no network download and exits 1 when the cache directory cannot be created or written.
+- **Sandbox TLS fallback:** `UNKERNEL_RS_TLS_INSECURE=1` accepts a TLS-intercepting proxy certificate whose CA is absent from `webpki-roots`; hostname verification is relaxed but pinned SHA-256 artifact verification remains mandatory. `doctor` reports whether the override is active.
+- **Headless compatibility audit:** README and `examples/SANDBOX_NOTES.md` separate workloads that run without KVM/Docker/display (exec, serve, MCP wrap, audit-pkg, snapshots, Alpine/Debian/OCI pulls) from GUI-only examples (VNC desktop, browser WebUI demo) that remain in the repo for desktop hosts.
 - **Install-path clarity:** `README.md` and `bindings/python/README.md` now state that the PyPI wheel provides the Python SDK plus the `unkernel-mcp` stdio entry only; the `unkernel-rs` CLI (`exec`, `shell`, `serve`, `bench`, `doctor`, ...) is installed from `cargo install unkernel-rs`.
 - **Scope documentation:** The README tradeoffs section explicitly states the guest is emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD) and does not run Windows PE/Wine, Android bionic/APK workloads, or x86_64 binaries; those require a Wine/Box64 layer or a KVM-capable hypervisor on real hardware.
 

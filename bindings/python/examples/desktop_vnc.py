@@ -10,6 +10,11 @@ Then connect any VNC viewer (macOS Screen Sharing, Remmina, TigerVNC) to:
 First run installs packages onto the 4 GiB sparse `desktop.ext4` overlay (~25s);
 subsequent runs boot straight into the desktop in ~3–5s.
 Zero Docker, zero KVM, zero root!
+
+Headless CI / no-display sandbox note: the guest boot and port forward work,
+but this example is not usable without a VNC viewer/GUI host. Prefer the
+headless `ssh_into_vm.py` example or the Rust CLI `exec`/`serve` commands
+for agent/script workloads in containers.
 """
 
 import unkernel_rs

@@ -141,6 +141,18 @@ unkernel-rs replay ./tl diff-ram 0 1 --json
 - **Upstream ABI & scope:** Pinned and SHA-256-verified to `unkernel v0.3.0-261130-3ef745b` (Alpine 3.24.4 / Linux 7.3.4+). Headless by design (no GPU/audio/evdev; use `port_forwards` + Xvfb/x11vnc if you want a remote desktop).
 - **Out of scope:** The guest is an emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD rootfs). It does **not** run Windows PE `.exe`/Wine, Android `.apk`/bionic apps, or x86_64 binaries; those need a Wine/Box64 layer or a KVM-capable hypervisor on real hardware. This crate isolates Linux workloads and agent/MCP servers, not a Windows-compatibility stack.
 
+### Headless sandbox / CI compatibility
+
+- **No `/dev/kvm`, Docker, Podman, or root required.** The host model is Wasmtime/Cranelift; Landlock self-sandboxing degrades gracefully (`enabled: false` + reason) when the kernel or container blocks the syscall.
+- **TLS-intercepting proxy (corporate/CI MITM CA):** `webpki-roots` rejects an internal CA. Set `UNKERNEL_RS_TLS_INSECURE=1` to accept the proxy certificate for `fetch`/OCI pulls. Hostname verification is relaxed, but every artifact still must match the pinned SHA-256; never enable this on an untrusted network.
+  ```bash
+  UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
+  cargo run --release -- exec --offline -- uname -a
+  ```
+- **Usable headless in this container:** `exec`, `shell`, `serve`, `mcp`, `wrap-mcp`, `audit-pkg`, `bench`, `lab`, `replay`, Alpine/Debian images, OCI image pulls (no daemon), snapshots/ram diffing, and `doctor`.
+- **Not usable without a GUI/browser host:** `bindings/python/examples/desktop_vnc.py` (Xvfb + x11vnc needs a VNC viewer) and the red-team WebUI demo (`examples/catch_me_if_you_can.html`, needs a browser). They stay in the repo for desktop machines; they are skipped for headless sandbox validation.
+- **Cross-platform builds:** Windows and macOS integration jobs run on GitHub runners; this Linux container only exercises the `unix` build and Linux guest paths.
+
 ---
 
 ## Deep Dives

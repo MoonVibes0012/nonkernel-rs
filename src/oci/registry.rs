@@ -70,7 +70,7 @@ impl Registry {
             });
         let agent = |redirects| {
             let private = private.clone();
-            ureq::AgentBuilder::new()
+            let mut builder = ureq::AgentBuilder::new()
                 .https_only(true)
                 .try_proxy_from_env(false)
                 .redirects(redirects)
@@ -85,8 +85,13 @@ impl Registry {
                         return Err(io::Error::other("registry destination denied"));
                     }
                     Ok(addresses)
-                })
-                .build()
+                });
+            // BH-sandbox: TLS-intercepting proxy (CA absent from webpki roots);
+            // image manifests/blobs still verify against OCI SHA-256 digests.
+            if let Ok(Some(tls_config)) = crate::cache::insecure_tls_config() {
+                builder = builder.tls_config(tls_config);
+            }
+            builder.build()
         };
         Ok(Self {
             agent: agent(5),

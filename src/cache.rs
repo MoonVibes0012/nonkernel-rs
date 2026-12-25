@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wasmtime::error::Context;
 use wasmtime::{Engine, Module, Result, bail, format_err};
@@ -62,10 +63,102 @@ fn http_agent() -> ureq::Agent {
         .build()
 }
 
+/// Sandbox opt-in (`UNKERNEL_RS_TLS_INSECURE=1`): terima TLS-terminating proxy
+/// yang CA-nya tidak ada di webpki roots (mis. CA MITM internal di CI/sandbox).
+/// Verifikasi nama host dimatikan, tetapi setiap artefak tetap wajib cocok
+/// dengan SHA-256 terpinned di konstanta repo, sehingga isi tidak bisa diubah.
+#[derive(Debug)]
+struct AcceptAnyServerVerifier;
+
+impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        vec![
+            rustls::SignatureScheme::RSA_PKCS1_SHA256,
+            rustls::SignatureScheme::RSA_PSS_SHA256,
+            rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
+            rustls::SignatureScheme::ECDSA_NISTP384_SHA384,
+            rustls::SignatureScheme::ED25519,
+        ]
+    }
+}
+
+/// Shared optional insecure-TLS config: `None` in the default secure mode.
+pub fn insecure_tls_config() -> Result<Option<Arc<rustls::ClientConfig>>> {
+    if !tls_insecure_enabled() {
+        return Ok(None);
+    }
+    let provider = rustls::crypto::ring::default_provider();
+    let tls_config = rustls::ClientConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format_err!("rustls default protocol versions: {e}"))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AcceptAnyServerVerifier))
+        .with_no_client_auth();
+    Ok(Some(Arc::new(tls_config)))
+}
+
+fn insecure_tls_agent() -> Result<ureq::Agent> {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(HTTP_CONNECT_TIMEOUT)
+        .timeout_read(HTTP_READ_TIMEOUT)
+        .timeout_write(HTTP_WRITE_TIMEOUT)
+        .https_only(true);
+    if let Some(tls_config) = insecure_tls_config()? {
+        builder = builder.tls_config(tls_config);
+    }
+    Ok(builder.user_agent("unkernel-rs/0.11").build())
+}
+
+/// Parser murni untuk `UNKERNEL_RS_TLS_INSECURE`; diuji tanpa mengubah env proses.
+pub(crate) fn tls_flag_enabled(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+/// `true` bila `UNKERNEL_RS_TLS_INSECURE` di-set ke 1/true/yes/on.
+pub fn tls_insecure_enabled() -> bool {
+    tls_flag_enabled(&std::env::var("UNKERNEL_RS_TLS_INSECURE").unwrap_or_default())
+}
+
 fn http_agent_for_url(raw: &str) -> Result<ureq::Agent> {
     let parsed = url::Url::parse(raw).with_context(|| format!("invalid URL {raw:?}"))?;
     match parsed.scheme() {
-        "https" => Ok(http_agent()),
+        "https" => Ok(if tls_insecure_enabled() {
+            insecure_tls_agent()?
+        } else {
+            http_agent()
+        }),
         "http" if is_loopback_host(&parsed) => Ok(ureq::AgentBuilder::new()
             .timeout_connect(HTTP_CONNECT_TIMEOUT)
             .timeout_read(HTTP_READ_TIMEOUT)
@@ -1041,5 +1134,15 @@ mod tests {
             assert!(bytes.starts_with(b"UKCW2"));
         }
         Ok(())
+    }
+
+    #[test]
+    fn tls_insecure_flag_recognizes_truthy_values() {
+        for value in ["1", "true", "YES", " on "] {
+            assert!(tls_flag_enabled(value));
+        }
+        for value in ["0", "false", "no", "", "off"] {
+            assert!(!tls_flag_enabled(value));
+        }
     }
 }

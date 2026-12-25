@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use unkernel_rs::cache::{
     DEFAULT_UNKERNEL_VERSION, KernelCacheMode, default_cache_dir, list_cached_distro_images,
-    prepare_artifacts_for_cpus,
+    prepare_artifacts_for_cpus, tls_insecure_enabled,
 };
 use unkernel_rs::{
     ApprovalDecision, AuditEvent, ExecOptions, MonitorConfig, MountSpec, NetConfig, RamSnapshot,
@@ -896,7 +896,7 @@ fn cmd_doctor(json: bool) -> Result<i32> {
 
     if json {
         println!(
-            "{{\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\",\"cpus\":{},\"mem_mib\":{},\"cache_dir\":\"{}\",\"cache_writable\":{},\"distro_images\":{},\"kvm_present\":{},\"warning_count\":{}}}",
+            "{{\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\",\"cpus\":{},\"mem_mib\":{},\"cache_dir\":\"{}\",\"cache_writable\":{},\"distro_images\":{},\"kvm_present\":{},\"tls_insecure\":{},\"warning_count\":{}}}",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -906,6 +906,7 @@ fn cmd_doctor(json: bool) -> Result<i32> {
             cache_writable,
             distro_images.len(),
             kvm_present,
+            tls_insecure_enabled(),
             warnings.len(),
         );
     } else {
@@ -936,6 +937,14 @@ fn cmd_doctor(json: bool) -> Result<i32> {
         println!(
             "kvm: {} — informational only; this Wasmtime/Cranelift model runs without /dev/kvm.",
             if kvm_present { "present" } else { "absent" }
+        );
+        println!(
+            "tls insecure override: {} — pin SHA-256 artefakt tetap wajib walau CA proxy diterima.",
+            if tls_insecure_enabled() {
+                "enabled"
+            } else {
+                "disabled (webpki roots)"
+            }
         );
         println!(
             "python: optional `pip install unkernel-rs` (entry `unkernel-mcp` / Python SDK); \
