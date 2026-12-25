@@ -234,8 +234,11 @@ unkernel-rs exec --sandbox --secret GITHUB_TOKEN@api.github.com -- sh -c 'wget -
 # Install Alpine apk packages before the command; with --disk they persist across offline boots
 unkernel-rs exec --net --disk ./state.ext4 --pkg jq,python3 -- jq --version
 unkernel-rs exec --offline --disk ./state.ext4 -- jq --version
-# Equivalent manual root apk flow on the persistent overlay (HTTP mirror avoids guest CA setup)
+# Debian apt packages (give dpkg more guest RAM: --mem 512 or higher)
+unkernel-rs exec --net --distro debian --mem 768 --disk ./deb.ext4 --pkg jq -- jq --version
+# Equivalent manual root flows on the persistent overlay (HTTP mirrors avoid guest CA setup)
 unkernel-rs exec --net --disk ./state.ext4 -u root -- apk add --no-cache jq
+unkernel-rs exec --net --distro debian --mem 768 -u root -- apt-get install -y jq
 
 # Boot Debian 13, or any Docker Hub / OCI image (--image)
 unkernel-rs exec --distro debian --mem 384 -- uname -a

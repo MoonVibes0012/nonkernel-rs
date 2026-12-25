@@ -390,6 +390,16 @@ fn cli_pkg_flag_rejects_offline_missing_net_and_unsafe_names() {
     assert_ne!(unsafe_name.status.code(), Some(0));
     let err = String::from_utf8_lossy(&unsafe_name.stderr);
     assert!(err.contains("invalid --pkg name"), "stderr: {err}");
+
+    let unsupported = Command::new(bin)
+        .args([
+            "exec", "--net", "--distro", "fedora", "--pkg", "jq", "--", "true",
+        ])
+        .output()
+        .expect("run unsupported distro --pkg");
+    assert_ne!(unsupported.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&unsupported.stderr);
+    assert!(err.contains("unsupported distro"), "stderr: {err}");
 }
 
 #[test]

@@ -481,8 +481,9 @@ enum Commands {
         #[arg(long)]
         commit_cow: bool,
 
-        /// Pre-install Alpine apk package(s) as root before the command (repeatable or comma-separated,
-        /// e.g. `--pkg jq --pkg python3`); requires `--net`, and persists across boots with `--disk`
+        /// Pre-install packages as root before the command: Alpine `apk add` (default) or Debian
+        /// `apt-get install` (`--distro debian`; repeatable or comma-separated, e.g. `--pkg jq`);
+        /// requires `--net`, persists across boots with `--disk`, and Debian benefits from `--mem 512+`
         #[arg(long = "pkg", value_delimiter = ',')]
         packages: Vec<String>,
 
@@ -1009,9 +1010,9 @@ fn host_mem_mib() -> Option<u64> {
 /// (guest_path, rel_path, host baseline bytes, staged overlay bytes).
 type CowTextSource = (String, String, Option<Vec<u8>>, Option<Vec<u8>>);
 
-/// Package names go straight into a guest shell `apk add` command, so keep the
-/// character set strictly limited to apk name grammar and reject shell metachars.
-fn validate_apk_package(name: &str) -> Result<()> {
+/// Package names go straight into a guest `apk add` / `apt-get install` command,
+/// so keep the character set limited to package-name grammar and reject shell metachars.
+fn validate_package_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name
             .chars()
@@ -1057,52 +1058,79 @@ fn cmd_exec(
         vm_args.report_events = Some(Arc::new(Mutex::new(Vec::new())));
     }
     let mut cfg = vm_args.to_vm_config()?;
-    if !packages.is_empty() {
+    let pkg_family: Option<&str> = if packages.is_empty() {
+        None
+    } else {
         if vm_args.offline {
             bail!(
                 "--pkg requires network access to download packages; remove --offline (or preinstall with --net once and reuse --disk)"
             );
         }
         for name in &packages {
-            validate_apk_package(name)?;
+            validate_package_name(name)?;
         }
-        let distro_ok = cfg.distro.as_ref().map(|d| d == "alpine").unwrap_or(true);
-        if !distro_ok {
-            bail!(
-                "--pkg uses Alpine apk and currently supports the alpine distro (got {:?})",
-                cfg.distro
-            );
-        }
+        let family = match cfg.distro.as_deref() {
+            Some("debian") => "debian",
+            Some("alpine") | None => "alpine",
+            Some(other) => {
+                bail!("--pkg supports Alpine (apk) and Debian (apt); unsupported distro {other:?}")
+            }
+        };
         if !cfg.net.enabled {
             bail!(
-                "--pkg requires outbound networking: pass --net (apk fetches dl-cdn.alpinelinux.org)"
+                "--pkg requires outbound networking: pass --net (package mirror fetches need egress)"
             );
         }
         if cfg.net.allow_hosts.is_empty() {
-            cfg.net
-                .allow_hosts
-                .push("dl-cdn.alpinelinux.org".to_string());
+            cfg.net.allow_hosts.push(
+                if family == "debian" {
+                    "deb.debian.org"
+                } else {
+                    "dl-cdn.alpinelinux.org"
+                }
+                .to_string(),
+            );
         }
-    }
+        Some(family)
+    };
     let cfg_for_report = cfg.clone();
     let vm = Vm::boot(cfg)?;
 
-    if !packages.is_empty() {
-        let mut setup = String::from(
-            "sed -i 's|https://dl-cdn.alpinelinux.org|http://dl-cdn.alpinelinux.org|g' /etc/apk/repositories 2>/dev/null || true; \
-             apk add --no-cache",
-        );
-        for name in &packages {
-            setup.push(' ');
-            setup.push_str(name);
-        }
-        let mut install_opts = ExecOptions::shell(&setup);
+    if let Some(family) = pkg_family {
+        let mut install_opts = if family == "debian" {
+            let mut setup = String::from(
+                "apt-get update -qq >/dev/null 2>&1 && apt-get install -y --no-install-recommends",
+            );
+            for name in &packages {
+                setup.push(' ');
+                setup.push_str(name);
+            }
+            let mut opts = ExecOptions::shell(&setup);
+            opts.env
+                .insert("DEBIAN_FRONTEND".to_string(), "noninteractive".to_string());
+            opts
+        } else {
+            let mut setup = String::from(
+                "sed -i 's|https://dl-cdn.alpinelinux.org|http://dl-cdn.alpinelinux.org|g' /etc/apk/repositories 2>/dev/null || true; \
+                 apk add --no-cache",
+            );
+            for name in &packages {
+                setup.push(' ');
+                setup.push_str(name);
+            }
+            ExecOptions::shell(&setup)
+        };
         install_opts.user = Some("root".to_string());
         install_opts.timeout_ms = Some(180_000);
         let install = vm.exec(&install_opts)?;
         if install.exit_code != Some(0) {
+            let tool = if family == "debian" {
+                "apt-get install"
+            } else {
+                "apk add"
+            };
             bail!(
-                "apk add {:?} failed (exit {:?}): {}",
+                "{tool} {:?} failed (exit {:?}): {}",
                 packages,
                 install.exit_code,
                 install.stderr_lossy()
