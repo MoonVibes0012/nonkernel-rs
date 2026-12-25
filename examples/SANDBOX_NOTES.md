@@ -67,7 +67,7 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 
 | Feature | Verified behavior here |
 |---|---|
-| `exec --distro debian -- …` | Debian 13 (trixie) aarch64 path supported; requires the optional ~78 MiB `debian.erofs` pull, not cached in this lean VM |
+| `exec --distro debian --mem 384 -- …` | Debian 13.7 (trixie) aarch64 boots; `uname -a` → `aarch64 GNU/Linux`; `/etc/os-release` matches after the optional ~75 MiB `debian.erofs` pull (not downloaded by default `fetch`) |
 | `exec --image alpine:3.21 -- …` | OCI/Docker Hub pull over HTTPS (insecure-TLS proxy flag) and COW rootfs boot; `/etc/apk` present |
 | `--disk ./state.ext4` (two boots) | ext4 `/dev/wdb` mounted at `/data`; marker file survives a second offline boot; sparse 4 GiB host file |
 | `--sinkhole --audit` | DNS/TCP answered locally; JSONL emits `net.dns`, `net.connect`, `net.http`, `net.tls_decrypted` |
@@ -83,9 +83,9 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | `cargo build --release --examples` | Remaining example `python_warm_snapshot` builds as a release binary |
 | `UNKERNEL_RS_CACHE_DIR=/tmp/...` | Fresh fetch populates the override directory; `doctor --json` reports it and a subsequent `--offline` boot succeeds |
 
-Optional larger artifact: `--distro debian` pulls `debian.erofs` (~78 MiB) from
-the pinned release; it is not downloaded by the default `fetch` and is not cached
-in this lean VM.
+The optional `--distro debian` rootfs (`debian.erofs`, ~75 MiB) was pulled
+through the same TLS-insecure proxy fallback and SHA-256 pin check, then booted
+offline; it stays out of the default `fetch` set to keep the base cache small.
 
 ### Lockfile note
 
