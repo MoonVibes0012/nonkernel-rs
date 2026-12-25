@@ -147,8 +147,12 @@ unkernel-rs replay ./tl diff-ram 0 1 --json
 - **TLS-intercepting proxy (corporate/CI MITM CA):** `webpki-roots` rejects an internal CA. Set `UNKERNEL_RS_TLS_INSECURE=1` to accept the proxy certificate for `fetch`/OCI pulls. Hostname verification is relaxed, but every artifact still must match the pinned SHA-256; never enable this on an untrusted network.
   ```bash
   UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
+  UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked
   cargo run --release -- exec --offline -- uname -a
   ```
+
+The same override is needed for live OCI integration tests behind a TLS-intercepting proxy; artifact and OCI digest verification remains enforced.
+
 - **Usable headless in this container:** `exec`, `shell`, `serve`, `mcp`, `wrap-mcp`, `audit-pkg`, `bench`, `lab`, `replay`, Alpine/Debian images, OCI image pulls (no daemon), snapshots/ram diffing, and `doctor`.
 - **Linux-headless fork:** this fork targets headless Linux x86_64 sandboxes. GUI-only assets (the VNC desktop example and the browser red-team WebUI demo) and non-Linux build targets/jobs were removed; only the Linux CLI, library, Python SDK, and Linux guest paths remain.
 

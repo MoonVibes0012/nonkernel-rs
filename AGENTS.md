@@ -31,8 +31,9 @@ This repository is dual-licensed MIT OR Apache-2.0. Do **not** commit `unkernel.
 export PATH="$HOME/.cargo/bin:$PATH"
 # Behind a TLS-intercepting proxy whose CA webpki-roots does not trust:
 # UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
-cargo test --release
-cargo run --release -- exec -- uname -a
+# The same override is required for live OCI integration tests:
+UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2
+cargo run --release -- exec --offline -- uname -a
 ```
 
 Every CLI subcommand (`fetch`, `images`, `exec`, `shell`, `serve`, `mcp`,
