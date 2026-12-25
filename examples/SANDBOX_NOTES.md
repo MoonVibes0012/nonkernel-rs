@@ -71,9 +71,9 @@ guest. Artifact SHA-256 and OCI digest verification remain enforced.
   not declare pytest.
 - Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
   guest (`Linux unkernel 7.3.4+ ... aarch64`); `doctor --json` reports
-  `kvm_present:false`, `cache_writable:true`, and one warning until the
-  distro image is fetched. After `fetch`, the cached Alpine image is present
-  and the warning count is 0.
+  `kvm_present:false`, `cache_writable:true`, `toolchain` with cargo/rustc/
+  python3/uv available, and one warning until the distro image is fetched.
+  After `fetch`, the cached Alpine image is present and the warning count is 0.
 
 ### CLI command matrix (headless, this VM)
 

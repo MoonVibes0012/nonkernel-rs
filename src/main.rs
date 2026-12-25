@@ -916,6 +916,10 @@ fn cmd_doctor(json: bool) -> Result<i32> {
         .unwrap_or(1);
     let mem_mib = host_mem_mib();
     let kvm_present = std::path::Path::new("/dev/kvm").exists();
+    let cargo_available = command_available("cargo");
+    let rustc_available = command_available("rustc");
+    let python_available = command_available("python3");
+    let uv_available = command_available("uv");
     let distro_images = list_cached_distro_images(&cache_root).unwrap_or_default();
 
     let mut warnings: Vec<String> = Vec::new();
@@ -933,7 +937,7 @@ fn cmd_doctor(json: bool) -> Result<i32> {
 
     if json {
         println!(
-            "{{\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\",\"cpus\":{},\"mem_mib\":{},\"cache_dir\":\"{}\",\"cache_writable\":{},\"distro_images\":{},\"kvm_present\":{},\"tls_insecure\":{},\"warning_count\":{}}}",
+            "{{\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\",\"cpus\":{},\"mem_mib\":{},\"cache_dir\":\"{}\",\"cache_writable\":{},\"distro_images\":{},\"kvm_present\":{},\"tls_insecure\":{},\"toolchain\":{{\"cargo\":{},\"rustc\":{},\"python3\":{},\"uv\":{}}},\"warning_count\":{}}}",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -944,6 +948,10 @@ fn cmd_doctor(json: bool) -> Result<i32> {
             distro_images.len(),
             kvm_present,
             tls_insecure_enabled(),
+            cargo_available,
+            rustc_available,
+            python_available,
+            uv_available,
             warnings.len(),
         );
     } else {
@@ -984,6 +992,13 @@ fn cmd_doctor(json: bool) -> Result<i32> {
             }
         );
         println!(
+            "toolchain: cargo={} rustc={} python3={} uv={}",
+            if cargo_available { "yes" } else { "no" },
+            if rustc_available { "yes" } else { "no" },
+            if python_available { "yes" } else { "no" },
+            if uv_available { "yes" } else { "no" }
+        );
+        println!(
             "python: optional `pip install unkernel-rs` (entry `unkernel-mcp` / Python SDK); \
              the `unkernel-rs` CLI comes from `cargo install unkernel-rs`."
         );
@@ -1021,6 +1036,19 @@ fn validate_package_name(name: &str) -> Result<()> {
         bail!("invalid --pkg name {name:?}; allowed characters are A-Z a-z 0-9 . _ - +");
     }
     Ok(())
+}
+
+fn command_available(name: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| {
+        let candidate = dir.join(name);
+        candidate.is_file()
+            && std::fs::metadata(&candidate)
+                .map(|meta| !meta.is_dir())
+                .unwrap_or(false)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3270,6 +3298,11 @@ fn cmd_replay(dir: PathBuf, action: ReplayAction) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_command_is_not_available() {
+        assert!(!command_available("definitely-not-a-real-unkernel-command"));
+    }
 
     #[test]
     fn publish_without_explicit_net_keeps_egress_denied() {
