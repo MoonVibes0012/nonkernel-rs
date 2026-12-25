@@ -211,7 +211,9 @@ struct CommonVmArgs {
     #[arg(long)]
     audit_file: Option<PathBuf>,
 
-    /// Print a structured end-of-run verdict JSON (verdict, posture, telemetry counters, COW diffs)
+    /// Print a structured end-of-run verdict: compact human summary on stderr
+    /// (or the full JSON object inline with `--json`); covers verdict, isolation
+    /// posture, telemetry counters, and COW workspace diffs.
     #[arg(long)]
     report: bool,
 
@@ -1160,7 +1162,7 @@ fn cmd_exec(
         if let Some(report) = report {
             let mut err = io::stderr().lock();
             let _ = writeln!(err, "=== unkernel-rs report ===");
-            let _ = writeln!(err, "{}", serde_json::to_string_pretty(&report)?);
+            let _ = writeln!(err, "{}", unkernel_rs::report::render_human_report(&report));
             let _ = err.flush();
         }
     }

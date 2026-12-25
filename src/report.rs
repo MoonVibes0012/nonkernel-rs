@@ -202,6 +202,140 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
     })
 }
 
+/// Compact human-readable rendering of [`build_exec_report`] output for the
+/// non-JSON `exec --report` path; machine-readable JSON remains available with
+/// `exec --json --report`.
+pub fn render_human_report(report: &Value) -> String {
+    fn join_argv(args: &[String]) -> String {
+        args.iter()
+            .map(|a| {
+                if a.is_empty() || a.chars().any(|c| c.is_whitespace()) {
+                    format!("{a:?}")
+                } else {
+                    a.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    fn row(value: Option<bool>) -> &'static str {
+        if value.unwrap_or(false) { "on" } else { "off" }
+    }
+    fn cnt(obj: &Value, key: &str) -> i64 {
+        obj.get(key).and_then(|v| v.as_i64()).unwrap_or(0)
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+    let verdict = report
+        .get("verdict")
+        .and_then(|v| v.as_str())
+        .unwrap_or("?");
+    let status = report.get("status").and_then(|v| v.as_i64()).unwrap_or(-1);
+    lines.push(format!("VERDICT : {verdict} (status {status})"));
+
+    let command: Vec<String> = report
+        .get("command")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    lines.push(format!("command : {}", join_argv(&command)));
+
+    if let Some(c) = report.get("exit_code").and_then(|v| v.as_i64()) {
+        lines.push(format!("exit    : {c}"));
+    } else if let Some(s) = report.get("signal").and_then(|v| v.as_i64()) {
+        lines.push(format!("signal  : {s}"));
+    } else if let Some(e) = report.get("exec_error").and_then(|v| v.as_str()) {
+        lines.push(format!("error   : {e}"));
+    }
+
+    let posture = report.get("posture").unwrap_or(&Value::Null);
+    let sandbox = match (
+        posture.get("sandbox_enabled").and_then(|v| v.as_bool()),
+        posture.get("landlock_abi").and_then(|v| v.as_i64()),
+    ) {
+        (Some(true), Some(abi)) => format!("on (ABI {abi})"),
+        (Some(true), None) => "on".to_string(),
+        _ => "off".to_string(),
+    };
+    lines.push(format!(
+        "isolation: sandbox={sandbox} net={} jit={} disk={}",
+        row(posture.get("net_enabled").and_then(|v| v.as_bool())),
+        row(posture.get("jit").and_then(|v| v.as_bool())),
+        row(posture.get("data_disk").and_then(|v| v.as_bool())),
+    ));
+
+    let summary = report.get("summary").unwrap_or(&Value::Null);
+    lines.push(format!(
+        "events  : proc={} blocked-net={} sensitive-read={} tls-tx={} http-write={} pending-approvals={}",
+        cnt(summary, "proc_execs"),
+        cnt(summary, "blocked_network_count"),
+        cnt(summary, "sensitive_read_count"),
+        cnt(summary, "decrypted_https_tx_count"),
+        cnt(summary, "unexpected_http_write_count"),
+        cnt(summary, "pending_approvals"),
+    ));
+
+    let comms = summary
+        .get("unique_comms")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    if !comms.is_empty() {
+        lines.push(format!("comms   : {comms}"));
+    }
+    let domains = summary
+        .get("observed_domains")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    if !domains.is_empty() {
+        lines.push(format!("domains : {domains}"));
+    }
+
+    let timings = report.get("timings").unwrap_or(&Value::Null);
+    if let (Some(total), Some(ready), Some(peak)) = (
+        timings.get("total_boot_ms").and_then(|v| v.as_i64()),
+        timings.get("ready_ms").and_then(|v| v.as_i64()),
+        timings.get("peak_rss_mib").and_then(|v| v.as_f64()),
+    ) {
+        lines.push(format!(
+            "boot    : total={total} ms ready={ready} ms peak={peak:.1} MiB"
+        ));
+    }
+
+    if let Some(diffs) = report.get("workspace_diffs").and_then(|v| v.as_array()) {
+        for d in diffs {
+            let len = |k: &str| {
+                d.get(k)
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0)
+            };
+            let (c, m, del) = (len("created"), len("modified"), len("deleted"));
+            if c + m + del > 0 {
+                let path = d.get("guest_path").and_then(|v| v.as_str()).unwrap_or("?");
+                lines.push(format!("cow {path}: +{c} ~{m} -{del}"));
+            }
+        }
+    }
+
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +408,25 @@ mod tests {
         input.pending_approvals = 1;
         let out = build_exec_report(&input);
         assert_eq!(out["verdict"], "SUSPICIOUS");
+    }
+
+    #[test]
+    fn human_report_renders_verdict_counters_and_timings() {
+        let mut input = base(Some(0));
+        input.events = vec![json!({"event": "proc.exec", "comm": "sh"})];
+        input.timings = json!({"total_boot_ms": 320, "ready_ms": 180, "peak_rss_mib": 96.4});
+        let text = render_human_report(&build_exec_report(&input));
+        assert!(text.contains("VERDICT : PASS"));
+        assert!(text.contains("proc=1"));
+        assert!(text.contains("total=320 ms"));
+        assert!(text.contains("peak=96.4 MiB"));
+        assert!(text.contains("comms   : sh"));
+    }
+
+    #[test]
+    fn human_report_renders_error_exit() {
+        let text = render_human_report(&build_exec_report(&base(Some(2))));
+        assert!(text.contains("VERDICT : ERROR"));
+        assert!(text.contains("exit    : 2"));
     }
 }

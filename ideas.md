@@ -31,7 +31,11 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 
 ### 2. Structured Post-Run Security Verdict / Gate Report (`--report`) — *Implemented (exec)*; `audit-pkg --json` ships the package scorecard
 - `unkernel-rs exec --report` aggregates host-side telemetry into one JSON verdict (`PASS` / `ERROR` / `SUSPICIOUS`) with isolation posture (`sandbox_enabled`, `landlock_abi`, `net_enabled`, `jit`, `data_disk`), blocked DNS/TCP decisions, sensitive `fs.op` reads, decrypted-TX and unexpected POST/PUT writes, unique comms and observed domains, pending approvals, boot/JIT stats, and `:cow` workspace diffs. Pure aggregation lives in `src/report.rs` with unit tests.
-- Remaining optional follow-up: compact human table mode, per-target TX/RX byte totals, and frozen-time accounting in the verdict.
+- Shipped: compact human summary for non-JSON `exec --report`
+  (`src/report.rs::render_human_report`) — verdict/exit, isolation posture,
+  event counters, comms/domains, boot timings, and COW diffs; `--json` keeps
+  the full machine object. Remaining optional follow-up: per-target TX/RX byte
+  totals, and frozen-time accounting in the verdict.
 
 ### 3. Direct OCI Image Support (`--image <ref>`) — *Implemented*
 - Shipped in `src/oci.rs` + `src/main.rs`: Registry v2 pull with per-layer size/SHA-256 verification, gzip/tar unpack with whiteouts, cached private rootfs, and verified on `alpine:3.21` and `debian:bookworm-slim` in this fork.
