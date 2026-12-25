@@ -242,6 +242,8 @@ unkernel-rs exec --image alpine:3.21 -- cat /etc/os-release
 # Hard epoch timeout, interactive PTY shell, or multi-VM virtual L2 switch lab (--pcap)
 unkernel-rs exec --sandbox --vm-timeout-ms 1500 -- sh -c 'while :; do :; done'
 unkernel-rs shell --sandbox
+# Piped/non-TTY stdin (agents/CI): guest `sh -s`, streams output, exits on EOF
+printf 'uname -m\n' | unkernel-rs shell --offline
 unkernel-rs lab --node web --node client --pcap ./lab.pcapng \
   --run "client:ping -c 2 -W 2 web" --run "cut:web" --run "reconnect:web" --run "macs"
 ```

@@ -3011,9 +3011,16 @@ fn cmd_replay(dir: PathBuf, action: ReplayAction) -> Result<i32> {
             let restored = snap.restore_with_options(opts)?;
             drop(snap);
             if cmd.is_empty() {
-                let (cols, rows) = terminal_size();
-                let _raw = RawModeGuard::enter();
-                let code = restored.interactive_pty(cols, rows, None, None, None, &[])?;
+                let code = if std::io::stdin().is_terminal() {
+                    let (cols, rows) = terminal_size();
+                    let _raw = RawModeGuard::enter();
+                    restored.interactive_pty(cols, rows, None, None, None, &[])?
+                } else {
+                    // Headless/CI stdin: bridge guest `sh -s` and exit on EOF
+                    // instead of blocking in a PTY read loop with no terminal.
+                    let opts = ExecOptions::new("sh", ["-s"]);
+                    restored.run_stdio_pipes(&opts)?
+                };
                 restored.shutdown();
                 Ok(code)
             } else {
