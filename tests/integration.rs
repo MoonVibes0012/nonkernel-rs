@@ -1434,6 +1434,9 @@ fn cli_serve_vmi_cow_and_snapshot_restore() {
     let d1 = read_id(&mut reader, "d1");
     assert_eq!(d1["ok"], true);
     assert_eq!(d1["diff"]["created"], serde_json::json!(["cp1.txt"]));
+    let td = d1["text_diffs"].as_array().unwrap();
+    let hunk = td[0]["text_diffs"][0]["diff"].as_str().unwrap();
+    assert!(hunk.contains("+cp1-val"), "serve hunk: {hunk}");
 
     writeln!(stdin, "{{\"id\":\"s1\",\"snapshot\":\"cp1\"}}").unwrap();
     stdin.flush().unwrap();
@@ -2079,6 +2082,16 @@ fn cli_mcp_stdio_exec_snapshot_branch_cow_and_inspect() {
             .unwrap()
             .contains("base_step")
     );
+    let branch_td = branch_body["text_diffs"].as_array().unwrap();
+    let branch_hunks = &branch_td[0]["text_diffs"];
+    assert!(
+        branch_hunks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["path"] == "branch.txt"),
+        "branch text diffs: {branch_td:?}"
+    );
 
     // 4. vm_diff + vm_commit (parent must NOT have branch.txt, MUST have out.txt)
     let diff_resp = rpc(
@@ -2096,6 +2109,18 @@ fn cli_mcp_stdio_exec_snapshot_branch_cow_and_inspect() {
     let created = diff_body["diffs"][0]["created"].as_array().unwrap();
     assert!(created.iter().any(|v| v == "out.txt"));
     assert!(!created.iter().any(|v| v == "branch.txt"));
+    let td = diff_body["text_diffs"].as_array().unwrap();
+    let parent_hunks = &td[0]["text_diffs"];
+    let out_hunk = parent_hunks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["path"] == "out.txt")
+        .expect("out.txt hunk");
+    assert!(
+        out_hunk["diff"].as_str().unwrap().contains("+base_step"),
+        "parent hunk: {out_hunk}"
+    );
 
     let commit_resp = rpc(
         serde_json::json!({

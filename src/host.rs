@@ -4002,6 +4002,42 @@ impl Vm {
         self.p9.read_workspace_base_file(guest_path, rel_path)
     }
 
+    /// Unified text hunks for changed/new text files inside `:cow` workspaces.
+    /// Returns one entry per workspace that renders at least one hunk; binary,
+    /// oversized, and non-file entries are skipped by `difflines::unified_text_diff`.
+    pub fn workspace_text_hunks(&self, diffs: &[WorkspaceDiff]) -> Vec<serde_json::Value> {
+        diffs
+            .iter()
+            .filter_map(|d| {
+                let hunks: Vec<serde_json::Value> = d
+                    .created
+                    .iter()
+                    .chain(d.modified.iter())
+                    .filter(|p| !p.contains(" -> "))
+                    .filter_map(|p| {
+                        let base = self
+                            .read_workspace_base_file(&d.guest_path, p)
+                            .ok()
+                            .flatten();
+                        let staged = self.read_workspace_file(&d.guest_path, p).ok().flatten();
+                        let old = base.as_deref().unwrap_or(&[]);
+                        let new = staged.as_deref().unwrap_or(&[]);
+                        crate::difflines::unified_text_diff(old, new, p, 3)
+                            .map(|diff| serde_json::json!({ "path": p, "diff": diff }))
+                    })
+                    .collect();
+                if hunks.is_empty() {
+                    None
+                } else {
+                    Some(serde_json::json!({
+                        "guest_path": d.guest_path,
+                        "text_diffs": hunks,
+                    }))
+                }
+            })
+            .collect()
+    }
+
     /// Commit staged `:cow` changes for `guest_path` back to the real host directory and return
     /// the diff that was applied.
     pub fn commit_workspace(&self, guest_path: &str) -> Result<WorkspaceDiff> {

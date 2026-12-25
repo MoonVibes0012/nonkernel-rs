@@ -1081,6 +1081,8 @@ fn cmd_exec(
     } else {
         Vec::new()
     };
+    // Structured hunks for `--json --show-diff`, captured before shutdown.
+    let cow_text_hunks = vm.workspace_text_hunks(&cow_diffs);
     let code = res
         .as_ref()
         .and_then(|r| r.exit_code)
@@ -1133,26 +1135,12 @@ fn cmd_exec(
         None
     };
 
-    let cow_text_diffs: Vec<serde_json::Value> = if show_diff {
-        cow_text_sources
-            .iter()
-            .filter_map(|(guest, path, base, staged)| {
-                let old = base.as_deref().unwrap_or(&[]);
-                let new = staged.as_deref().unwrap_or(&[]);
-                unkernel_rs::difflines::unified_text_diff(old, new, path, 3).map(|diff| {
-                    serde_json::json!({
-                        "guest_path": guest,
-                        "path": path,
-                        "diff": diff,
-                    })
-                })
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     if json {
+        let cow_text_diffs = if show_diff {
+            cow_text_hunks.clone()
+        } else {
+            Vec::new()
+        };
         let mut payload = serde_json::json!({
             "stdout": res.as_ref().map(|r| r.stdout_lossy()),
             "stderr": res.as_ref().map(|r| r.stderr_lossy()),
@@ -1511,18 +1499,25 @@ fn cmd_serve(vm_args: CommonVmArgs) -> Result<i32> {
         }
         if let Some(guest_path) = req.diff {
             let resp = if guest_path == "*" || guest_path.is_empty() {
+                let diffs = vm.diff_all_workspaces();
+                let text_diffs = vm.workspace_text_hunks(&diffs);
                 serde_json::json!({
                     "id": req.id,
                     "ok": true,
-                    "diffs": vm.diff_all_workspaces(),
+                    "diffs": diffs,
+                    "text_diffs": text_diffs,
                 })
             } else {
                 match vm.workspace_diff(&guest_path) {
-                    Ok(diff) => serde_json::json!({
-                        "id": req.id,
-                        "ok": true,
-                        "diff": diff,
-                    }),
+                    Ok(diff) => {
+                        let text_diffs = vm.workspace_text_hunks(std::slice::from_ref(&diff));
+                        serde_json::json!({
+                            "id": req.id,
+                            "ok": true,
+                            "diff": diff,
+                            "text_diffs": text_diffs,
+                        })
+                    }
                     Err(e) => serde_json::json!({
                         "id": req.id,
                         "ok": false,

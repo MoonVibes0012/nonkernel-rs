@@ -7,6 +7,7 @@
 //! The VM is booted lazily on the first tool call so MCP `initialize` and `tools/list`
 //! respond in <5 ms without blocking client startup.
 
+use crate::fs9p::WorkspaceDiff;
 use crate::host::{RamSnapshot, Vm, VmConfig, VmSnapshot};
 use crate::kwtty::ExecOptions;
 use crate::monitor::AuditEvent;
@@ -373,7 +374,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vm_diff",
-            "description": "Inspect created, modified, and deleted files staged in Copy-on-Write (:cow) mounted workspaces without modifying the host filesystem.",
+            "description": "Inspect created, modified, and deleted files staged in Copy-on-Write (:cow) mounted workspaces without modifying the host filesystem; text_diffs carries unified hunks for changed text files.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -582,9 +583,9 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
             }
             let branch = snap.boot_with_runtime_policy(&state.base_cfg, &state.store.path)?;
             let res = branch.exec(&opts)?;
-            let diffs: Vec<Value> = branch
-                .diff_all_workspaces()
-                .into_iter()
+            let diffs: Vec<WorkspaceDiff> = branch.diff_all_workspaces();
+            let out: Vec<Value> = diffs
+                .iter()
                 .map(|d| {
                     json!({
                         "guest_path": d.guest_path,
@@ -594,6 +595,7 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
                     })
                 })
                 .collect();
+            let text_diffs = branch.workspace_text_hunks(&diffs);
             branch.shutdown();
             Ok(json!({
                 "snapshot": snap_name,
@@ -602,7 +604,8 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
                 "exit_code": res.exit_code,
                 "signal": res.signal,
                 "ok": res.exit_code == Some(0) && res.signal.is_none(),
-                "diffs": diffs,
+                "diffs": out,
+                "text_diffs": text_diffs,
             }))
         }
         "vm_diff" => {
@@ -613,7 +616,7 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
                 vm.diff_all_workspaces()
             };
             let out: Vec<Value> = diffs
-                .into_iter()
+                .iter()
                 .map(|d| {
                     json!({
                         "guest_path": d.guest_path,
@@ -623,7 +626,8 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
                     })
                 })
                 .collect();
-            Ok(json!({ "diffs": out }))
+            let text_diffs = vm.workspace_text_hunks(&diffs);
+            Ok(json!({ "diffs": out, "text_diffs": text_diffs }))
         }
         "vm_read_file" => {
             let gp = args
