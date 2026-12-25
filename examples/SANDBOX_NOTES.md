@@ -38,9 +38,11 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
   --release -- fetch`; every downloaded artifact is still rejected unless its
   pinned SHA-256 matches. Without this flag the proxy CA is not trusted by
   rustls/webpki-roots and the download fails at TLS setup.
-- Python SDK (`bindings/python`) source and Rust API are kept; building the
-  wheel needs `maturin`/`pytest`, which are not installed in this lean sandbox,
-  so the wheel/pytest gate is not executed here (no Python code was removed).
+- Python SDK (`bindings/python`): a local venv with `maturin 1.17 develop
+  --release` builds and installs the `cp39-abi3` extension;
+  `pytest bindings/python/tests` → 14 passed in ~37 s (exec/shell/env/stdin,
+  COW workspace branching, VMI TLS audit, freeze-on-ask approvals, inbound
+  port forward, snapshot round-trip, MCP stdio, RAM checkpoint, egress policy).
 - Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
   guest (`Linux unkernel 7.3.4+ ... aarch64`); `doctor --json` reports
   `kvm_present:false`, `cache_writable:true`, `warning_count:0`.
