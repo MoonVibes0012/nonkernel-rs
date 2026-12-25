@@ -73,41 +73,30 @@ fn read_proc_vm_hwm_mib() -> Option<f64> {
     None
 }
 
-/// Fill `dst` with cryptographic entropy via syscall (`getrandom` on Linux) so no `/dev/urandom`
+/// Fill `dst` with cryptographic entropy via the `getrandom(2)` syscall so no `/dev/urandom`
 /// filesystem access is required after Landlock is applied.
 pub fn fill_random(dst: &mut [u8]) {
-    {
-        let mut offset = 0usize;
-        while offset < dst.len() {
-            let ret = unsafe {
-                libc::syscall(
-                    libc::SYS_getrandom,
-                    dst.as_mut_ptr().add(offset),
-                    dst.len() - offset,
-                    0u32,
-                )
-            };
-            if ret > 0 {
-                offset += ret as usize;
-            } else if ret == -1 {
-                let err = std::io::Error::last_os_error();
-                if err.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                break;
-            } else {
-                break;
+    let mut offset = 0usize;
+    while offset < dst.len() {
+        let ret = unsafe {
+            libc::syscall(
+                libc::SYS_getrandom,
+                dst.as_mut_ptr().add(offset),
+                dst.len() - offset,
+                0u32,
+            )
+        };
+        if ret > 0 {
+            offset += ret as usize;
+        } else if ret == -1 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
             }
+            break;
+        } else {
+            break;
         }
-        if offset == dst.len() {
-            return;
-        }
-    }
-
-    // Fallback for non-Linux Unix targets (e.g. macOS)
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(dst);
     }
 }
 

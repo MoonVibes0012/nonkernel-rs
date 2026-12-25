@@ -16,7 +16,7 @@ show what runs here and what was removed because it could not run here.
 | `lab`, `replay`, ram snapshots | In-process network lab and offline RAM forensics |
 | Alpine / Debian distro images | Headless rootfs under `~/.cache/unkernel-rs/` |
 | OCI `--image alpine:3.21` | HTTPS pull without Docker; needs registry reachability |
-| Python SDK (`bindings/python`) | Headless VM object API over stdio/VSOCK; no GUI |
+| Python SDK (`bindings/python`) | Headless VM object API over stdio/VSOCK; no GUI; local `maturin` wheel build + 14 pytest cases green |
 
 Fetch behind a TLS-intercepting proxy whose CA is absent from `webpki-roots`:
 
@@ -26,6 +26,20 @@ UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
 
 The insecure flag relaxes certificate-hostname verification only; downloaded
 artifacts are still rejected unless their SHA-256 matches the pinned constants.
+
+## Local verification on this headless x86_64 VM
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
+  `cargo build --release --locked` green.
+- `cargo test --release`: 138 unit + 43 VM integration + 8 other Rust tests,
+  0 failed (SMP JIT, OCI Alpine import, mitm/sinkhole TLS, VMI, RAM snapshots,
+  Landlock `serve`).
+- Python SDK: `maturin build --release` produces
+  `unkernel_rs-0.15.0-cp39-abi3-manylinux_2_34_x86_64.whl`;
+  `pytest bindings/python/tests` → 14 passed (exec/shell/COW branching,
+  VMI TLS audit, freeze-on-ask, port forwarding, snapshot round-trip, MCP stdio).
+- Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
+  guest (`Linux unkernel 7.3.4+ ... aarch64`).
 
 ## Removed: unusable in a display-less, Linux-only sandbox
 

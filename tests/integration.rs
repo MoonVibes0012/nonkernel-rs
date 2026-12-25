@@ -163,7 +163,6 @@ fn mount_9p_rw_ro_and_escape_prevention() {
     std::fs::write(workspace.join("from_host.txt"), "hello-host\n").unwrap();
 
     // Symlink pointing outside the mounted workspace
-    #[cfg(unix)]
     std::os::unix::fs::symlink(&secret_file, workspace.join("escape_link")).unwrap();
 
     let mut cfg = test_vm_config();
@@ -298,7 +297,6 @@ fn cli_serve_ndjson_with_landlock_sandbox() {
     reader.read_line(&mut line).expect("read ready");
     let ready: serde_json::Value = serde_json::from_str(&line).expect("parse ready JSON");
     assert_eq!(ready["ready"], true);
-    #[cfg(target_os = "linux")]
     {
         assert_eq!(ready["sandbox"]["enabled"], true);
         assert!(ready["sandbox"]["landlock_abi"].as_i64().unwrap_or(0) >= 1);
