@@ -75,6 +75,9 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | `--secret NAME=HOST_ENV@host` | Guest receives a random `UK_SECRET_NAME_<16hex>` placeholder; the host value is injected only on allowed-host HTTPS flows |
 | `--vmi-tls --tls-keylog --audit` | `net.tls_decrypted` audit event emitted; real key-log material and MITM TLS paths are covered by the Rust TLS integration tests (offline sinkhole answers plain HTTP) |
 | `cargo build --release --examples` | Remaining example `python_warm_snapshot` builds as a release binary |
+| `--image debian:bookworm-slim` | Second OCI image proven: Debian 12 (bookworm) aarch64 boots from pulled layers |
+| `UNKERNEL_RS_CACHE_DIR=/tmp/...` | Fresh fetch populates the override directory; `doctor --json` reports it and a subsequent `--offline` boot succeeds |
+| `--distro freebsd` | Rejected at instantiation in this Wasmtime model (`expected non-shared memory, found shared memory`); the path is documented as non-active here, not a runtime-supported guest |
 
 ### Lockfile note
 
@@ -103,8 +106,10 @@ artifact, so the lockfile is regenerated through normal `cargo` updates only.
   mode/link abstraction and its tests stable for OCI mounts; deleting it would
   change `validate_symlink_target` / whiteout semantics without a runtime
   benefit in this sandbox, so it was audited and retained behind `None`.
-- FreeBSD rootfs path (`src/cache.rs`): Linux-host download/boot code for a
-  separate guest mirror; not fetched by the default Alpine/Debian flow.
+- FreeBSD rootfs path (`src/cache.rs`): Linux-host download code for a separate
+  guest mirror; booting it here aborts in Wasmtime with a shared/non-shared
+  memory-type mismatch, so it remains a documented non-active path rather than
+  a supported guest in this fork.
 - `examples/python_warm_snapshot.rs` and `bindings/python/examples/ssh_into_vm.py`:
   build-only examples needing guest package setup; covered by compile gates,
   not executed headlessly.
