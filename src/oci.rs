@@ -55,7 +55,7 @@ pub struct OciRootfs {
 
 impl OciRootfs {
     pub(crate) fn metadata(&self) -> Option<ImageMetadata> {
-        cfg!(windows).then(|| ImageMetadata::new(self.rootfs_dir.with_file_name("metadata")))
+        None
     }
 }
 
@@ -134,25 +134,6 @@ pub fn parse_image_ref(raw: &str) -> Result<ImageRef> {
     })
 }
 
-fn is_windows_reserved_stem(bytes: &[u8]) -> bool {
-    let stem = bytes.split(|&b| b == b'.').next().unwrap_or(bytes);
-    let trimmed = stem
-        .iter()
-        .rposition(|&b| b != b' ')
-        .map_or(&[][..], |end| &stem[..=end]);
-    if trimmed.eq_ignore_ascii_case(b"CON")
-        || trimmed.eq_ignore_ascii_case(b"PRN")
-        || trimmed.eq_ignore_ascii_case(b"AUX")
-        || trimmed.eq_ignore_ascii_case(b"NUL")
-    {
-        return true;
-    }
-    trimmed.len() == 4
-        && trimmed[3].is_ascii_digit()
-        && trimmed[3] != b'0'
-        && (trimmed[..3].eq_ignore_ascii_case(b"COM") || trimmed[..3].eq_ignore_ascii_case(b"LPT"))
-}
-
 /// Resolve directory links in the image's namespace, including absolute Linux
 /// targets. No host filesystem operation is given an unresolved parent link.
 fn layer_path(
@@ -178,15 +159,6 @@ fn layer_path(
                 }
                 Component::Prefix(_) => bail!("invalid Linux image path {}", path.display()),
                 Component::Normal(name) => {
-                    let bytes = name.as_encoded_bytes();
-                    if cfg!(windows)
-                        && (bytes.contains(&b':')
-                            || bytes.ends_with(b".")
-                            || bytes.ends_with(b" ")
-                            || is_windows_reserved_stem(bytes))
-                    {
-                        bail!("invalid Windows backing filename {:?}", name);
-                    }
                     rel.push(name);
                     if rel.as_os_str().len() > 4096 || rel.components().count() > 128 {
                         bail!("resolved OCI entry path exceeds length or depth limit");
@@ -404,7 +376,6 @@ fn unpack_entry<R: Read>(
         if std::io::copy(entry, &mut out)? != entry.size() {
             bail!("truncated OCI file");
         }
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             out.set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
@@ -420,7 +391,6 @@ fn unpack_entry<R: Read>(
             fs::write(&dst, &target)?;
             mode = LINK_MODE;
         } else {
-            #[cfg(unix)]
             {
                 let target = entry
                     .link_name()?
@@ -491,7 +461,6 @@ fn read_recipe(dir: &Dir, name: &str, key: &ring::hmac::Key) -> Option<ImageReci
 fn cache_file(dir: &Dir, name: &str) -> io::Result<File> {
     let mut opts = OpenOptions::new();
     opts.read(true).follow(FollowSymlinks::No);
-    #[cfg(unix)]
     {
         use cap_tempfile::cap_std::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NONBLOCK);
@@ -625,7 +594,6 @@ pub fn fetch_oci_rootfs(
     let mut budget = ExtractBudget::default();
     let mut builder = tempfile::Builder::new();
     builder.prefix("unkernel-oci-");
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
@@ -633,11 +601,6 @@ pub fn fetch_oci_rootfs(
     let staging = Arc::new(builder.tempdir()?);
     let tmp_rootfs = staging.path().join("rootfs");
     fs::create_dir(&tmp_rootfs)?;
-    let metadata_dir = staging.path().join("metadata");
-    let metadata = cfg!(windows).then(|| ImageMetadata::new(metadata_dir.clone()));
-    if metadata.is_some() {
-        fs::create_dir(&metadata_dir)?;
-    }
 
     for layer in layers {
         let (digest, size) = descriptor(layer, compressed_left.min(512 << 20))?;
@@ -680,18 +643,18 @@ pub fn fetch_oci_rootfs(
             unpack_layer_tar(
                 flate2::read::MultiGzDecoder::new(blob),
                 &tmp_rootfs,
-                metadata.as_ref(),
+                None,
                 &mut budget,
             )
         } else {
-            unpack_layer_tar(blob, &tmp_rootfs, metadata.as_ref(), &mut budget)
+            unpack_layer_tar(blob, &tmp_rootfs, None, &mut budget)
         }
         .with_context(|| format!("unpack OCI layer {digest}"))?;
     }
 
     // Ensure standard mount points exist for chroot bind mounts
     for d in ["proc", "dev", "sys", "tmp", "etc/ssl/certs"] {
-        let rel = layer_path(&tmp_rootfs, Path::new(d), metadata.as_ref(), true)?;
+        let rel = layer_path(&tmp_rootfs, Path::new(d), None, true)?;
         fs::create_dir_all(tmp_rootfs.join(rel))?;
     }
 
@@ -856,20 +819,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_reserved_device_stems_are_detected() {
-        for name in [
-            "CON", "con", "prn.txt", "AUX.env", "nul", "COM1", "com9.log", "LPT1", "lpt9.bin",
-        ] {
-            assert!(is_windows_reserved_stem(name.as_bytes()), "{name}");
-        }
-        for name in ["console", "COM0", "LPT0", "COM10", "null", "normal.txt"] {
-            assert!(!is_windows_reserved_stem(name.as_bytes()), "{name}");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn offline_boot_rejects_an_older_windows_cache_without_link_metadata() -> Result<()> {
+    fn offline_boot_rejects_an_older_cache_without_link_metadata() -> Result<()> {
         let cache = tempfile::tempdir()?;
         // This is the cache key written by v0.10.0 for linux/arm64 Alpine 3.21.
         let legacy = cache.path().join("oci/28d62e8ff35b2bedbbbaf09e");

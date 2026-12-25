@@ -120,26 +120,9 @@ pub struct MountSpec {
 }
 
 impl MountSpec {
-    /// Parse `HOST_DIR:GUEST_PATH[:ro|rw|cow]` (supports Windows drive letters like `C:\work:/workspace:cow`).
+    /// Parse `HOST_DIR:GUEST_PATH[:ro|rw|cow]`.
     pub fn parse(spec: &str) -> Result<Self> {
-        let bytes = spec.as_bytes();
-        let prefix_len = if bytes.len() >= 6
-            && &bytes[..4] == b"\\\\?\\"
-            && bytes[4].is_ascii_alphabetic()
-            && bytes[5] == b':'
-        {
-            6
-        } else if bytes.len() >= 2
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/')
-        {
-            2
-        } else {
-            0
-        };
-
-        let parts: Vec<&str> = spec[prefix_len..].split(':').collect();
+        let parts: Vec<&str> = spec.split(':').collect();
         if parts.len() < 2 || parts.len() > 3 {
             bail!("invalid mount spec {spec:?} (expected HOST_DIR:GUEST_PATH[:ro|rw|cow])");
         }
@@ -151,9 +134,8 @@ impl MountSpec {
                 bail!("invalid mount mode {other:?} (expected 'ro', 'rw', or 'cow')")
             }
         };
-        let host_path = format!("{}{}", &spec[..prefix_len], parts[0]);
         Ok(Self {
-            host_path: PathBuf::from(host_path),
+            host_path: PathBuf::from(parts[0]),
             guest_path: parts[1].to_string(),
             read_only,
             copy_on_write,
@@ -5015,33 +4997,9 @@ mod tests {
         assert!(cow.copy_on_write);
         assert_eq!(cow.guest_path, "/workspace");
 
-        let win_rw = MountSpec::parse(r"C:\work:/workspace").unwrap();
-        assert_eq!(win_rw.host_path, PathBuf::from(r"C:\work"));
-        assert_eq!(win_rw.guest_path, "/workspace");
-        assert!(!win_rw.read_only);
-        assert!(!win_rw.copy_on_write);
-
-        let win_ro = MountSpec::parse("C:/Users/me/repo:/workspace:ro").unwrap();
-        assert_eq!(win_ro.host_path, PathBuf::from("C:/Users/me/repo"));
-        assert_eq!(win_ro.guest_path, "/workspace");
-        assert!(win_ro.read_only);
-        assert!(!win_ro.copy_on_write);
-
-        let win_cow = MountSpec::parse(r"C:\work:/workspace:cow").unwrap();
-        assert_eq!(win_cow.host_path, PathBuf::from(r"C:\work"));
-        assert_eq!(win_cow.guest_path, "/workspace");
-        assert!(!win_cow.read_only);
-        assert!(win_cow.copy_on_write);
-
-        let win_verbatim = MountSpec::parse(r"\\?\C:\work:/workspace:rw").unwrap();
-        assert_eq!(win_verbatim.host_path, PathBuf::from(r"\\?\C:\work"));
-        assert_eq!(win_verbatim.guest_path, "/workspace");
-        assert!(!win_verbatim.read_only);
-        assert!(!win_verbatim.copy_on_write);
-
         assert!(MountSpec::parse("/only-one").is_err());
         assert!(MountSpec::parse("a:b:invalid").is_err());
-        assert!(MountSpec::parse(r"C:\only-drive").is_err());
+        assert!(MountSpec::parse("relative-no-guest").is_err());
     }
 
     #[test]
@@ -5184,7 +5142,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn sandboxed_vm_preserves_caller_thread_and_allows_cow_commit() -> Result<()> {
         let cached = default_cache_dir().join(format!("v{DEFAULT_UNKERNEL_VERSION}"));

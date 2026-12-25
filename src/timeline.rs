@@ -143,14 +143,10 @@ fn is_safe_ram_filename(name: &str) -> bool {
     matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
 }
 
-#[cfg(unix)]
 fn set_mode_0600(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
 }
-
-#[cfg(not(unix))]
-fn set_mode_0600(_path: &Path) {}
 
 fn collect_workspace_changes(vm: &Vm) -> Vec<String> {
     let mut changes = Vec::new();
@@ -628,7 +624,6 @@ mod tests {
         assert!(t.starts_with("hello "));
     }
 
-    #[cfg(unix)]
     #[test]
     fn rejects_symlinked_ram_blob_and_index() {
         use std::os::unix::fs::symlink;

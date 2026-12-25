@@ -17,96 +17,21 @@ use wasmtime::error::Context;
 use wasmtime::{Result, bail};
 
 pub(crate) fn file_read_exact_at(file: &File, dst: &mut [u8], off: u64) -> io::Result<()> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
         file.read_exact_at(dst, off)
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < dst.len() {
-            let n = file.seek_read(&mut dst[pos..], off + pos as u64)?;
-            if n == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "unexpected EOF reading block device",
-                ));
-            }
-            pos += n;
-        }
-        Ok(())
-    }
 }
 
 fn file_write_all_at(file: &File, src: &[u8], off: u64) -> io::Result<()> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
         file.write_all_at(src, off)
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < src.len() {
-            let n = file.seek_write(&src[pos..], off + pos as u64)?;
-            if n == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "short write to block device",
-                ));
-            }
-            pos += n;
-        }
-        Ok(())
-    }
 }
 
 fn erofs_error() -> io::Error {
-    #[cfg(unix)]
-    {
-        io::Error::from_raw_os_error(libc::EROFS)
-    }
-    #[cfg(not(unix))]
-    {
-        io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "read-only disk")
-    }
-}
-
-#[cfg(windows)]
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn DeviceIoControl(
-        h_device: *mut core::ffi::c_void,
-        dw_io_control_code: u32,
-        lp_in_buffer: *const core::ffi::c_void,
-        n_in_buffer_size: u32,
-        lp_out_buffer: *mut core::ffi::c_void,
-        n_out_buffer_size: u32,
-        lp_bytes_returned: *mut u32,
-        lp_overlapped: *mut core::ffi::c_void,
-    ) -> i32;
-}
-
-#[cfg(windows)]
-pub(crate) fn mark_sparse(file: &File) {
-    use std::os::windows::io::AsRawHandle;
-    const FSCTL_SET_SPARSE: u32 = 0x0009_00C4;
-    let mut bytes_returned: u32 = 0;
-    unsafe {
-        let _ = DeviceIoControl(
-            file.as_raw_handle(),
-            FSCTL_SET_SPARSE,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        );
-    }
+    io::Error::from_raw_os_error(libc::EROFS)
 }
 
 pub const F_RO: u32 = 1;
@@ -178,8 +103,6 @@ fn unpack_sparse(dest: &Path, reader: &mut impl Read) -> Result<(tempfile::Named
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let file = tempfile::NamedTempFile::new_in(parent)?;
-    #[cfg(windows)]
-    mark_sparse(file.as_file());
     file.as_file().set_len(size)?;
     let mut buf = vec![0; block];
     for index in offsets {
@@ -200,42 +123,6 @@ const MAX_SNAPSHOT_DIRTY_BLOCKS: usize = (256 << 20) / COW_BLOCK_SIZE;
 
 type DirtyBlocks = HashMap<u64, Arc<[u8; COW_BLOCK_SIZE]>>;
 
-#[cfg(windows)]
-fn disk_data_ranges(file: &File, size: u64) -> Option<Vec<Range<u64>>> {
-    use std::os::windows::io::AsRawHandle;
-    const FSCTL_QUERY_ALLOCATED_RANGES: u32 = 0x0009_40CF;
-    let request = [0i64, i64::try_from(size).ok()?];
-    let mut ranges = vec![[0i64; 2]; 4096];
-    let mut returned = 0;
-    // SAFETY: The request and output are buffers of FILE_ALLOCATED_RANGE_BUFFER pairs.
-    let status = unsafe {
-        DeviceIoControl(
-            file.as_raw_handle(),
-            FSCTL_QUERY_ALLOCATED_RANGES,
-            request.as_ptr().cast(),
-            size_of_val(&request) as u32,
-            ranges.as_mut_ptr().cast(),
-            size_of_val(ranges.as_slice()) as u32,
-            &mut returned,
-            std::ptr::null_mut(),
-        )
-    };
-    if status == 0 {
-        return None;
-    }
-    let count = returned as usize / size_of::<[i64; 2]>();
-    ranges
-        .get(..count)?
-        .iter()
-        .map(|&[start, len]| {
-            let start = u64::try_from(start).ok()?;
-            let end = start.checked_add(u64::try_from(len).ok()?)?.min(size);
-            Some(start..end)
-        })
-        .collect()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn disk_data_ranges(file: &File, size: u64) -> Option<Vec<Range<u64>>> {
     use std::os::fd::AsRawFd;
     let size = libc::off_t::try_from(size).ok()?;
@@ -258,14 +145,8 @@ fn disk_data_ranges(file: &File, size: u64) -> Option<Vec<Range<u64>>> {
     Some(ranges)
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn disk_data_ranges(_file: &File, _size: u64) -> Option<Vec<Range<u64>>> {
-    None
-}
-
 fn snapshot_base_file(size: u64) -> io::Result<File> {
     let file = tempfile::tempfile();
-    #[cfg(target_os = "linux")]
     let file = file.or_else(|error| {
         use std::os::fd::FromRawFd;
         if error.kind() != io::ErrorKind::PermissionDenied {
@@ -281,8 +162,6 @@ fn snapshot_base_file(size: u64) -> io::Result<File> {
         Ok(unsafe { File::from_raw_fd(fd) })
     });
     let file = file?;
-    #[cfg(windows)]
-    mark_sparse(&file);
     file.set_len(size)?;
     Ok(file)
 }
@@ -868,7 +747,6 @@ impl BlockDevice {
         if self.cow.is_some() {
             return self.write_zeroes(off, len);
         }
-        #[cfg(target_os = "linux")]
         {
             use std::os::unix::io::AsRawFd;
             let _writes = self.direct_writes.lock().unwrap();

@@ -5,14 +5,14 @@
 [![Docs.rs](https://docs.rs/unkernel-rs/badge.svg)](https://docs.rs/unkernel-rs)
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](LICENSE-MIT)
 
-**Embeddable Linux 7.x micro-VMs for Python, Rust, CLI, and AI Agents (MCP)** — hosting [`pithings/unkernel`](https://github.com/pithings/unkernel) directly on **`wasmtime`** across **Linux, macOS, and Windows** with **zero Docker, zero KVM, zero WSL2, zero Node.js, and zero root**.
+**Embeddable Linux 7.x micro-VMs for Python, Rust, CLI, and AI Agents (MCP)** — hosting [`pithings/unkernel`](https://github.com/pithings/unkernel) directly on **`wasmtime`** on **Linux** (x86_64/ARM64) with **zero Docker, zero KVM, zero WSL2, zero Node.js, and zero root**.
 
 Boot a disposable Linux VM in **~185 ms** (**~51 MiB RAM**), mount your repo in draft mode (`:cow`), pull Docker images without a daemon, wrap untrusted MCP servers, or freeze the entire guest OS before `.env` leaves disk.
 
 ### Install
 
 ```bash
-# Python SDK + `unkernel-mcp` stdio entry (Linux x86_64/aarch64, macOS arm64, Windows x64, Python 3.9+).
+# Python SDK + `unkernel-mcp` stdio entry (Linux x86_64, Python 3.9+).
 # The PyPI wheel embeds the VM for Python; it does NOT ship the `unkernel-rs` binary below.
 pip install unkernel-rs
 
@@ -60,7 +60,7 @@ with unkernel_rs.RamSnapshot.load("warm.ukram").restore() as restored:
     print(restored.shell("cat /tmp/state.txt").stdout_text)  # -> ready (~40 ms restore!)
 ```
 
-See [`bindings/python/README.md`](bindings/python/README.md) for SSH/VNC port forwarding, portable `.uksnap` snapshots, zero-MITM `--vmi-tls`, and Freeze-on-Ask callbacks.
+See [`bindings/python/README.md`](bindings/python/README.md) for SSH port forwarding, portable `.uksnap` snapshots, zero-MITM `--vmi-tls`, and Freeze-on-Ask callbacks.
 
 ### Rust (`cargo add unkernel-rs`)
 
@@ -138,7 +138,7 @@ unkernel-rs replay ./tl diff-ram 0 1 --json
 
 - **Where it shines:** Unprivileged, zero-KVM, zero-Docker, cross-OS Linux sandboxing inside nested VMs, CI runners, Kubernetes pods, or developer laptops for AI agent tools, MCP servers, untrusted scripts, and security labs.
 - **Where other tools win:** Guest userspace runs via emulated `aarch64` + Cranelift JIT. Heavy `cargo build`, `webpack`, or video encoding jobs belong on `/dev/kvm` microVMs (`Firecracker`, `libkrun`) or native OS sandboxing (`nono` / Landlock).
-- **Upstream ABI & scope:** Pinned and SHA-256-verified to `unkernel v0.3.0-261130-3ef745b` (Alpine 3.24.4 / Linux 7.3.4+). Headless by design (no GPU/audio/evdev; use `port_forwards` + Xvfb/x11vnc if you want a remote desktop).
+- **Upstream ABI & scope:** Pinned and SHA-256-verified to `unkernel v0.3.0-261130-3ef745b` (Alpine 3.24.4 / Linux 7.3.4+). Headless by design (no GPU/audio/evdev).
 - **Out of scope:** The guest is an emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD rootfs). It does **not** run Windows PE `.exe`/Wine, Android `.apk`/bionic apps, or x86_64 binaries; those need a Wine/Box64 layer or a KVM-capable hypervisor on real hardware. This crate isolates Linux workloads and agent/MCP servers, not a Windows-compatibility stack.
 
 ### Headless sandbox / CI compatibility
@@ -150,8 +150,7 @@ unkernel-rs replay ./tl diff-ram 0 1 --json
   cargo run --release -- exec --offline -- uname -a
   ```
 - **Usable headless in this container:** `exec`, `shell`, `serve`, `mcp`, `wrap-mcp`, `audit-pkg`, `bench`, `lab`, `replay`, Alpine/Debian images, OCI image pulls (no daemon), snapshots/ram diffing, and `doctor`.
-- **Not usable without a GUI/browser host:** `bindings/python/examples/desktop_vnc.py` (Xvfb + x11vnc needs a VNC viewer) and the red-team WebUI demo (`examples/catch_me_if_you_can.html`, needs a browser). They stay in the repo for desktop machines; they are skipped for headless sandbox validation.
-- **Cross-platform builds:** Windows and macOS integration jobs run on GitHub runners; this Linux container only exercises the `unix` build and Linux guest paths.
+- **Linux-headless fork:** this fork targets headless Linux x86_64 sandboxes. GUI-only assets (the VNC desktop example and the browser red-team WebUI demo) and non-Linux build targets/jobs were removed; only the Linux CLI, library, Python SDK, and Linux guest paths remain.
 
 ---
 
@@ -248,7 +247,7 @@ The CLI and Python share a per-user cache. Set `UNKERNEL_RS_CACHE_DIR` to change
 
 Compiled kernels are authenticated with a per-user key held outside the artifact cache. If the key is unavailable or a cache entry fails verification, the host compiles from Wasm. Single-CPU and multi-CPU kernels have separate entries. Use `--no-disk-cache` or `Vm(no_disk_cache=True)` for in-process reuse only.
 
-OCI pulls verify the size and SHA-256 of each referenced manifest, config, and layer before use. A pull can contain up to 128 layers, 512 MiB per compressed layer, 2 GiB of compressed layers in total, and 4 GiB of decoded tar data. Run each `--image` once online after upgrading to populate the verified cache for `--offline`. Each boot verifies the cached layer contents and unpacks them into a private root filesystem. Windows imports also retain Linux symlinks and permissions.
+OCI pulls verify the size and SHA-256 of each referenced manifest, config, and layer before use. A pull can contain up to 128 layers, 512 MiB per compressed layer, 2 GiB of compressed layers in total, and 4 GiB of decoded tar data. Run each `--image` once online after upgrading to populate the verified cache for `--offline`. Each boot verifies the cached layer contents and unpacks them into a private root filesystem.
 
 With `--allow-host`, outbound connections require a current DNS answer and a matching TLS server name or HTTP/1.x `Host` header. Plain HTTP supports origin-form requests and fixed-length bodies. Protocol upgrades and chunked request bodies are rejected under this policy.
 
@@ -289,24 +288,6 @@ unkernel-rs serve --sandbox --audit \
 </details>
 
 <details>
-<summary><strong>Interactive Red-vs-Blue WebUI Demo ("Catch Me If You Can")</strong></summary>
-
-Try the zero-dependency Red-Team vs. Blue-Team browser demo ([`examples/catch_me_if_you_can.rs`](examples/catch_me_if_you_can.rs)):
-
-```bash
-# Local solo split-screen demo (http://127.0.0.1:8787/)
-cargo run --release --example catch_me_if_you_can
-
-# Two-player LAN mode (prints separate /red and token-protected /blue URLs)
-cargo run --release --example catch_me_if_you_can -- --bind 0.0.0.0:8787
-```
-
-- **`/` (Split View):** Left pane runs a live guest Linux shell seeded with decoy canary secrets (`/workspace/.env`, `.npmrc`, `.ssh/id_ed25519`); right pane shows the untamperable host SOC monitor with real-time SSE audit telemetry, whole-VM **Freeze / Resume**, forensic guest inspection, and **Allow / Deny** approval cards.
-- **Optional AI Blue-Team Auto-Judge:** Toggle **AI Judge** (or pass `--ai-endpoint` + `--ai-model`, e.g., local Ollama `http://127.0.0.1:11434/v1/chat/completions`) to let an external LLM evaluate the audit timeline while the VM stays frozen.
-
-</details>
-
-<details>
 <summary><strong>Benchmarks &amp; Multi-Kernel Support (Linux x86_64, OpenZFS, FreeBSD, OpenBSD)</strong></summary>
 
 Reproduce locally with `unkernel-rs bench` (Linux `x86_64` host, Alpine 3.24.4 / Linux 7.3.4+ `aarch64`, 128 MiB guest):
@@ -341,7 +322,7 @@ Unit and live Linux VM integration tests cover `kwpatch` SHA-256 identity, `exec
 
 ## Release Notes
 
-See [CHANGELOG.md](CHANGELOG.md) and [GitHub Releases](https://github.com/NJannasch/unkernel-rs/releases).
+See [CHANGELOG.md](CHANGELOG.md) and [GitHub Releases](https://github.com/MoonVibes0012/unkernel-rs/releases).
 
 ## Licensing
 

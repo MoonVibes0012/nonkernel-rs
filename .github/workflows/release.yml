@@ -29,12 +29,6 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -48,8 +42,7 @@ jobs:
       - name: Build release binary
         shell: bash
         run: cargo build --release --locked --target "$TARGET"
-      - name: Package archive & checksum (Unix)
-        if: runner.os != 'Windows'
+      - name: Package archive & checksum
         shell: bash
         run: |
           set -euo pipefail
@@ -72,43 +65,11 @@ jobs:
           else
             shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
           fi
-      - name: Package archive & checksum (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $Tag = $env:GITHUB_REF_NAME
-          $Stage = "unkernel-rs-$Tag-$env:TARGET"
-          New-Item -ItemType Directory -Force -Path $Stage | Out-Null
-          Copy-Item "target/$env:TARGET/release/unkernel-rs.exe" "$Stage/"
-          Copy-Item README.md, CHANGELOG.md, LICENSE-MIT, LICENSE-APACHE "$Stage/"
-          $Lines = Get-Content CHANGELOG.md
-          $Found = $false
-          $Notes = New-Object System.Collections.Generic.List[string]
-          $Header = "## [$Tag]"
-          foreach ($Line in $Lines) {
-            if (-not $Found) {
-              if ($Line.StartsWith($Header)) { $Found = $true }
-              continue
-            }
-            if ($Line -match '^## \[') { break }
-            $Notes.Add($Line)
-          }
-          $Body = ($Notes -join "`n").Trim()
-          if ($Body.Length -gt 0) {
-            Set-Content -Path "$Stage/RELEASE_NOTES.md" -Value "$Body`n" -Encoding utf8 -NoNewline
-          }
-          $Zip = "$Stage.zip"
-          Compress-Archive -Path $Stage -DestinationPath $Zip -Force
-          $Hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$Hash  $Zip" | Out-File -FilePath "$Zip.sha256" -Encoding ascii -NoNewline
-          "`n" | Out-File -FilePath "$Zip.sha256" -Encoding ascii -Append -NoNewline
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.target }}
           path: |
             unkernel-rs-*.tar.gz
-            unkernel-rs-*.zip
             unkernel-rs-*.sha256
 
   publish:
@@ -154,5 +115,4 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*.tar.gz
-            dist/*.zip
             dist/SHA256SUMS.txt

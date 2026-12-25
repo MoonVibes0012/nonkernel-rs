@@ -25,74 +25,32 @@ pub struct SandboxStatus {
 ///   inheritance quirk.
 /// - Falls back to `getrusage(RUSAGE_SELF)` on non-Linux targets or if `/proc` is unavailable.
 pub fn peak_rss_mib() -> f64 {
-    #[cfg(target_os = "linux")]
     {
         if let Some(mib) = read_proc_vm_hwm_mib() {
             return mib;
         }
     }
-    #[cfg(unix)]
     unsafe {
         let mut ru: libc::rusage = std::mem::zeroed();
         if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
-            #[cfg(target_os = "macos")]
-            {
-                return ru.ru_maxrss as f64 / (1024.0 * 1024.0);
-            }
-            #[cfg(not(target_os = "macos"))]
             {
                 return ru.ru_maxrss as f64 / 1024.0;
             }
         }
     }
-    #[cfg(windows)]
-    {
-        #[repr(C)]
-        #[allow(dead_code)]
-        struct ProcessMemoryCounters {
-            cb: u32,
-            page_fault_count: u32,
-            peak_working_set_size: usize,
-            working_set_size: usize,
-            quota_peak_paged_pool_usage: usize,
-            quota_paged_pool_usage: usize,
-            quota_peak_non_paged_pool_usage: usize,
-            quota_non_paged_pool_usage: usize,
-            pagefile_usage: usize,
-            peak_pagefile_usage: usize,
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentProcess() -> *mut core::ffi::c_void;
-            fn K32GetProcessMemoryInfo(
-                process: *mut core::ffi::c_void,
-                ppsmem_counters: *mut ProcessMemoryCounters,
-                cb: u32,
-            ) -> i32;
-        }
-        let mut pmc: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
-        pmc.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
-        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) };
-        if ok != 0 {
-            return pmc.peak_working_set_size as f64 / (1024.0 * 1024.0);
-        }
-    }
     0.0
 }
 
-#[cfg(target_os = "linux")]
 static PROC_STATUS_FD: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
 
 /// Pre-open `/proc/self/status` before applying Landlock so `peak_rss_mib()` can continue reading
 /// `VmHWM:` without opening any paths afterward.
 pub fn init_rss_handle() {
-    #[cfg(target_os = "linux")]
     {
         let _ = PROC_STATUS_FD.get_or_init(|| std::fs::File::open("/proc/self/status").ok());
     }
 }
 
-#[cfg(target_os = "linux")]
 fn read_proc_vm_hwm_mib() -> Option<f64> {
     use std::os::unix::fs::FileExt;
     let mut buf = [0u8; 4096];
@@ -118,7 +76,6 @@ fn read_proc_vm_hwm_mib() -> Option<f64> {
 /// Fill `dst` with cryptographic entropy via syscall (`getrandom` on Linux) so no `/dev/urandom`
 /// filesystem access is required after Landlock is applied.
 pub fn fill_random(dst: &mut [u8]) {
-    #[cfg(target_os = "linux")]
     {
         let mut offset = 0usize;
         while offset < dst.len() {
@@ -147,39 +104,7 @@ pub fn fill_random(dst: &mut [u8]) {
         }
     }
 
-    #[cfg(windows)]
-    {
-        #[link(name = "bcrypt")]
-        unsafe extern "system" {
-            fn BCryptGenRandom(
-                h_algorithm: *mut core::ffi::c_void,
-                pb_buffer: *mut u8,
-                cb_buffer: u32,
-                dw_flags: u32,
-            ) -> i32;
-        }
-        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
-        let mut offset = 0usize;
-        while offset < dst.len() {
-            let chunk = (dst.len() - offset).min(u32::MAX as usize) as u32;
-            let status = unsafe {
-                BCryptGenRandom(
-                    std::ptr::null_mut(),
-                    dst.as_mut_ptr().add(offset),
-                    chunk,
-                    BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-                )
-            };
-            if status == 0 {
-                offset += chunk as usize;
-            } else {
-                break;
-            }
-        }
-    }
-
     // Fallback for non-Linux Unix targets (e.g. macOS)
-    #[cfg(unix)]
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
         use std::io::Read;
         let _ = f.read_exact(dst);
@@ -196,7 +121,6 @@ pub fn fill_random(dst: &mut [u8]) {
 /// - No host filesystem path can be opened except the explicitly granted `paths` (e.g. 9p mounts).
 /// - On Landlock ABI v4+ (Linux >= 6.7), host TCP bind is always blocked; host TCP connect is also
 ///   blocked unless `allow_outbound_tcp == true` (for opt-in `--net`).
-#[cfg(target_os = "linux")]
 pub fn apply_landlock(
     paths: &[SandboxPathGrant],
     allow_outbound_tcp: bool,
@@ -419,22 +343,9 @@ pub fn apply_landlock(
     })
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn apply_landlock(
-    _paths: &[SandboxPathGrant],
-    _allow_outbound_tcp: bool,
-) -> Result<SandboxStatus, String> {
-    Ok(SandboxStatus {
-        enabled: false,
-        landlock_abi: None,
-        net_blocked: false,
-        reason: Some("Landlock is Linux-only".to_string()),
-    })
-}
-
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
-    use super::*;
+    use super::apply_landlock;
 
     #[test]
     fn child_thread_landlock_does_not_restrict_parent_or_stack_layers() {

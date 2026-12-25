@@ -1,12 +1,13 @@
 # Changelog
 
-Notable changes to `unkernel-rs`. Full commit history and compare links are available on [GitHub Releases](https://github.com/NJannasch/unkernel-rs/releases).
+Notable changes to `unkernel-rs`. Full commit history and compare links are available on [GitHub Releases](https://github.com/MoonVibes0012/unkernel-rs/releases).
 
 ## [Unreleased]
 
+- **Linux-headless fork adaptation:** Removed non-Linux build paths (`windows-sys`, Windows console/credential/extern blocks, macOS gates), non-Linux CI/release/PyPI jobs, and GUI-only assets (`desktop_vnc.py`, `catch_me_if_you_can.rs/.html`). Linux `exec`/`shell`/`serve`/`mcp`/`wrap-mcp`/`bench`/`lab`/`replay`, the library, Python SDK, Alpine/Debian/OCI guest paths, Landlock self-sandboxing, and the full test suite are unchanged and green on a headless x86_64 sandbox without `/dev/kvm` or Docker.
 - **`doctor` readiness command:** `unkernel-rs doctor` (with `--json`) reports OS/arch, CPU count, host memory, cache-directory writability, cached distro images, the informational `/dev/kvm` note, and the TLS-override state. It performs no network download and exits 1 when the cache directory cannot be created or written.
 - **Sandbox TLS fallback:** `UNKERNEL_RS_TLS_INSECURE=1` accepts a TLS-intercepting proxy certificate whose CA is absent from `webpki-roots`; hostname verification is relaxed but pinned SHA-256 artifact verification remains mandatory. `doctor` reports whether the override is active.
-- **Headless compatibility audit:** README and `examples/SANDBOX_NOTES.md` separate workloads that run without KVM/Docker/display (exec, serve, MCP wrap, audit-pkg, snapshots, Alpine/Debian/OCI pulls) from GUI-only examples (VNC desktop, browser WebUI demo) that remain in the repo for desktop hosts.
+- **Headless compatibility audit:** README and `examples/SANDBOX_NOTES.md` document the workloads that run without KVM/Docker/display (exec, serve, MCP wrap, audit-pkg, snapshots, Alpine/Debian/OCI pulls); GUI-only examples were removed from this Linux-headless fork.
 - **Install-path clarity:** `README.md` and `bindings/python/README.md` now state that the PyPI wheel provides the Python SDK plus the `unkernel-mcp` stdio entry only; the `unkernel-rs` CLI (`exec`, `shell`, `serve`, `bench`, `doctor`, ...) is installed from `cargo install unkernel-rs`.
 - **Scope documentation:** The README tradeoffs section explicitly states the guest is emulated `aarch64` Linux userspace (Alpine/Debian/FreeBSD) and does not run Windows PE/Wine, Android bionic/APK workloads, or x86_64 binaries; those require a Wine/Box64 layer or a KVM-capable hypervisor on real hardware.
 

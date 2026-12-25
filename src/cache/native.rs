@@ -9,15 +9,9 @@ use wasmtime::{Engine, Module};
 const MAGIC: &[u8; 5] = b"UKCW2";
 const MAX_MODULE_BYTES: u64 = 256 << 20;
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use windows::user_key;
-
 fn regular_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(
         &mut options,
         libc::O_NOFOLLOW | libc::O_NONBLOCK,
@@ -31,7 +25,6 @@ fn regular_file(path: &Path) -> io::Result<File> {
 
 // Keep the signing key outside the artifact cache. Racing first-time writers
 // publish it without replacement, then all read the same winning key.
-#[cfg(unix)]
 fn user_key() -> io::Result<hmac::Key> {
     use ring::rand::{SecureRandom, SystemRandom};
     use std::fs;
@@ -87,11 +80,6 @@ fn user_key() -> io::Result<hmac::Key> {
     let mut secret = [0; 32];
     file.read_exact(&mut secret)?;
     Ok(hmac::Key::new(hmac::HMAC_SHA256, &secret))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn user_key() -> io::Result<hmac::Key> {
-    Err(io::Error::other("no private cache key store for this host"))
 }
 
 pub(super) fn key_for(path: &Path) -> Option<hmac::Key> {

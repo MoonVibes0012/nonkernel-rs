@@ -1,5 +1,9 @@
 //! Linux inode modes for OCI trees on hosts without Unix filesystem metadata.
 //! A guest symlink is a regular backing file containing its verbatim target.
+//!
+//! Retained as an inert helper module: on Linux, symlink modes are handled by
+//! the native filesystem, so the metadata store is always passed as `None`.
+#![allow(dead_code)]
 
 use std::fs;
 use std::io::{self, Read};

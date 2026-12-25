@@ -2,6 +2,15 @@
 
 Native Rust + `wasmtime` host library and CLI for [`pithings/unkernel`](https://github.com/pithings/unkernel) — booting an unmodified Linux 7.x Wasm kernel and `aarch64` Alpine/Debian rootfs without Node.js, V8, JSPI, Docker, or `/dev/kvm`.
 
+## Fork scope (Linux headless sandbox)
+
+This fork targets a headless Linux x86_64 agent sandbox: no display, browser,
+`/dev/kvm`, Docker, or non-Linux runner. Removed: Windows/macOS code paths and CI
+jobs (`windows-sys`, platform extern/console blocks, non-Linux release & wheel
+matrices), GUI-only assets (`bindings/python/examples/desktop_vnc.py`,
+`examples/catch_me_if_you_can.rs/.html`), and desktop-only docs. The Linux CLI,
+library, Python SDK, and Linux guest paths remain; see `examples/SANDBOX_NOTES.md`.
+
 ## Architecture
 
 - **Library + binary crate:** `src/lib.rs` exports the embeddable Rust API (`Vm`, `VmConfig`, `ExecOptions`, `Mount`); `src/main.rs` provides the `unkernel-rs` CLI (`fetch`, `images`, `exec`, `shell`, `serve`, `bench`, `doctor`, ...).
@@ -17,6 +26,8 @@ This repository is dual-licensed MIT OR Apache-2.0. Do **not** commit `unkernel.
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
+# Behind a TLS-intercepting proxy whose CA webpki-roots does not trust:
+# UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
 cargo test --release
 cargo run --release -- exec -- uname -a
 ```

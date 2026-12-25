@@ -782,31 +782,14 @@ impl Monitor {
 }
 
 /// Interactive terminal prompt callback for CLI `--ask-*` usage (reads from `/dev/tty` pre-opened
-/// before Landlock on Unix, or `CONIN$`/`CONOUT$` on Windows, falling back to deny if non-interactive).
+/// before Landlock, falling back to deny if non-interactive).
 pub fn terminal_approval_callback() -> ApprovalCallback {
-    #[cfg(unix)]
     let tty_handles: Option<Arc<Mutex<(File, File)>>> = OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/tty")
         .ok()
         .and_then(|f| f.try_clone().ok().map(|w| Arc::new(Mutex::new((f, w)))));
-
-    #[cfg(windows)]
-    let tty_handles: Option<Arc<Mutex<(File, File)>>> = OpenOptions::new()
-        .read(true)
-        .open("CONIN$")
-        .ok()
-        .and_then(|r| {
-            OpenOptions::new()
-                .write(true)
-                .open("CONOUT$")
-                .ok()
-                .map(|w| Arc::new(Mutex::new((r, w))))
-        });
-
-    #[cfg(not(any(unix, windows)))]
-    let tty_handles: Option<Arc<Mutex<(File, File)>>> = None;
 
     Arc::new(move |req: &ApprovalRequest| {
         let Some(tty) = &tty_handles else {

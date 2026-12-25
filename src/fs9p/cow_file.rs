@@ -149,8 +149,6 @@ impl CowFile {
     }
 
     pub(super) fn write_to(&self, mut file: &File) -> io::Result<()> {
-        #[cfg(windows)]
-        crate::disk::mark_sparse(file);
         file.set_len(self.len)?;
         for (&index, block) in &self.blocks {
             let offset = index * BLOCK_SIZE as u64;

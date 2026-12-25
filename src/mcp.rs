@@ -86,7 +86,6 @@ impl SnapshotStore {
         const KEY_FILE: &str = ".snapshot-hmac-key";
         let mut read_opts = OpenOptions::new();
         read_opts.read(true);
-        #[cfg(unix)]
         cap_tempfile::cap_std::fs::OpenOptionsExt::custom_flags(
             &mut read_opts,
             libc::O_NONBLOCK | libc::O_NOFOLLOW,
@@ -105,7 +104,6 @@ impl SnapshotStore {
         let stage = cap_tempfile::tempdir_in(dir)?;
         let mut write_opts = OpenOptions::new();
         write_opts.write(true).create_new(true);
-        #[cfg(unix)]
         cap_tempfile::cap_std::fs::OpenOptionsExt::mode(&mut write_opts, 0o600);
         let mut f = stage.open_with("key", &write_opts)?;
         f.write_all(&key_bytes)?;
@@ -121,7 +119,6 @@ impl SnapshotStore {
     fn open(path: &Path) -> Result<Self> {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
-        #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(path)?;
         let path = path.canonicalize()?;
@@ -182,7 +179,6 @@ impl SnapshotStore {
         let stage = cap_tempfile::tempdir_in(&self.dir)?;
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
-        #[cfg(unix)]
         cap_tempfile::cap_std::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = stage.open_with("archive", &options)?;
         snap.write_archive(&mut file)?;
@@ -193,7 +189,6 @@ impl SnapshotStore {
 
         let mut tag_opts = OpenOptions::new();
         tag_opts.write(true).create_new(true);
-        #[cfg(unix)]
         cap_tempfile::cap_std::fs::OpenOptionsExt::mode(&mut tag_opts, 0o600);
         {
             use std::io::Write;
@@ -219,7 +214,6 @@ impl SnapshotStore {
         }
         let mut options = OpenOptions::new();
         options.read(true);
-        #[cfg(unix)]
         cap_tempfile::cap_std::fs::OpenOptionsExt::custom_flags(
             &mut options,
             libc::O_NONBLOCK | libc::O_NOFOLLOW,
@@ -944,7 +938,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn snapshot_reads_reject_links() -> Result<()> {
         let temp = tempfile::tempdir()?;

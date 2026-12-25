@@ -145,14 +145,8 @@ impl WorkspaceSnapshot {
             self.root = None;
         } else {
             let dir = Dir::open_ambient_dir(&self.host_root, cap_tempfile::ambient_authority())?;
-            #[cfg(not(windows))]
             {
                 self.root = Some(Arc::new(dir));
-            }
-            #[cfg(windows)]
-            {
-                drop(dir);
-                self.root = None;
             }
         }
         Ok(())
@@ -249,10 +243,6 @@ fn validate_symlink_target(
     if target.is_empty() || target.contains('\0') {
         return Err(EINVAL);
     }
-    #[cfg(windows)]
-    if target.starts_with('\\') || target.contains(':') {
-        return Err(EINVAL);
-    }
     let mut depth = if target.starts_with('/') {
         if !allow_absolute {
             return Err(EACCES);
@@ -264,7 +254,7 @@ fn validate_symlink_target(
             .filter(|seg| !seg.is_empty())
             .count()
     };
-    for seg in target.split(|c| c == '/' || (cfg!(windows) && c == '\\')) {
+    for seg in target.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
@@ -1383,7 +1373,6 @@ impl CowLayer {
         }
 
         // Defer final directory modes until children are in place.
-        #[cfg(unix)]
         for (key, mode) in dirs.into_iter().rev() {
             let path = export_entry(host_root, &rel_from_key(key))
                 .map_err(|errno| format_err!("commit directory {key}: errno {errno}"))?;
@@ -1436,20 +1425,16 @@ impl CowLayer {
 }
 
 enum WorkspaceUndo {
-    Restore {
-        backup: EntryPath,
-        path: EntryPath,
-    },
+    Restore { backup: EntryPath, path: EntryPath },
     RemoveFile(EntryPath),
     RemoveDir(EntryPath),
-    #[cfg(unix)]
     RestoreMode(File, fs::Permissions),
 }
 
 struct WorkspaceCommit {
     undo: Vec<WorkspaceUndo>,
     staging: Arc<Dir>,
-    // Drop the backup and staging handles before TempDir removes the directory on Windows.
+    // Keep the staging handle alive until the commit undo log is discarded.
     scratch: cap_tempfile::TempDir,
 }
 
@@ -1482,7 +1467,6 @@ impl WorkspaceCommit {
 
     fn back_up(&mut self, path: &EntryPath) -> io::Result<()> {
         let backup = EntryPath::new(&self.staging, format!("backup-{}", self.undo.len()));
-        #[cfg(unix)]
         let restore_mode = {
             use cap_tempfile::cap_std::fs::MetadataExt;
             let meta = path.metadata()?;
@@ -1496,16 +1480,12 @@ impl WorkspaceCommit {
                 None
             }
         };
-        #[cfg(unix)]
         if let Err(err) = path.rename(&backup) {
             if let Some((dir_file, orig)) = restore_mode {
                 let _ = dir_file.set_permissions(orig);
             }
             return Err(err);
         }
-        #[cfg(not(unix))]
-        path.rename(&backup)?;
-        #[cfg(unix)]
         if let Some((dir_file, orig)) = restore_mode {
             self.undo.push(WorkspaceUndo::RestoreMode(dir_file, orig));
         }
@@ -1523,7 +1503,6 @@ impl WorkspaceCommit {
                 WorkspaceUndo::Restore { backup, path } => backup.rename(&path),
                 WorkspaceUndo::RemoveFile(path) => path.root.remove_file(&path.rel),
                 WorkspaceUndo::RemoveDir(path) => path.root.remove_dir(&path.rel),
-                #[cfg(unix)]
                 WorkspaceUndo::RestoreMode(file, mode) => file.set_permissions(mode),
             };
             if let Err(error) = result {
@@ -1590,18 +1569,8 @@ fn make_dir_tree_removable(dir: &Dir, depth: usize) {
         let Ok(ft) = entry.file_type() else { continue };
         let name = entry.file_name();
         if !ft.is_dir() {
-            #[cfg(windows)]
-            if !ft.is_symlink()
-                && let Ok(meta) = dir.symlink_metadata(&name)
-                && meta.permissions().readonly()
-            {
-                let mut perms = meta.permissions();
-                perms.set_readonly(false);
-                let _ = dir.set_permissions(&name, perms);
-            }
             continue;
         }
-        #[cfg(unix)]
         {
             use cap_tempfile::cap_std::fs::MetadataExt;
             let cur_mode = dir
@@ -1609,16 +1578,6 @@ fn make_dir_tree_removable(dir: &Dir, depth: usize) {
                 .map(|m| m.mode() & 0o7777)
                 .unwrap_or(0o700);
             let _ = set_unix_mode_at(dir, &name, (cur_mode | 0o700) & HOST_MODE_MASK);
-        }
-        #[cfg(windows)]
-        {
-            if let Ok(meta) = dir.symlink_metadata(&name)
-                && meta.permissions().readonly()
-            {
-                let mut perms = meta.permissions();
-                perms.set_readonly(false);
-                let _ = dir.set_permissions(&name, perms);
-            }
         }
         if let Ok(sub) = dir.open_dir_nofollow(&name) {
             make_dir_tree_removable(&sub, depth + 1);
@@ -1859,10 +1818,7 @@ impl P9Server {
         let (exp, cow) = self.find_cow_export(guest_path)?;
         Ok(WorkspaceSnapshot {
             host_root: exp.host_root.clone(),
-            #[cfg(not(windows))]
             root: Some(exp.root.clone()),
-            #[cfg(windows)]
-            root: None,
             guest_path: exp.guest_path.clone(),
             layer: cow.lock().unwrap().clone(),
         })
@@ -1876,10 +1832,7 @@ impl P9Server {
             if let Some(cow) = &exp.cow {
                 out.push(WorkspaceSnapshot {
                     host_root: exp.host_root.clone(),
-                    #[cfg(not(windows))]
                     root: Some(exp.root.clone()),
-                    #[cfg(windows)]
-                    root: None,
                     guest_path: exp.guest_path.clone(),
                     layer: cow.lock().unwrap().clone(),
                 });
@@ -3444,22 +3397,6 @@ fn format_guest_rel(mount_root: &str, rel: &Path) -> String {
     }
 }
 
-fn is_reserved_windows_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
-    if stem.eq_ignore_ascii_case("CON")
-        || stem.eq_ignore_ascii_case("PRN")
-        || stem.eq_ignore_ascii_case("AUX")
-        || stem.eq_ignore_ascii_case("NUL")
-    {
-        return true;
-    }
-    let b = stem.as_bytes();
-    b.len() == 4
-        && b[3].is_ascii_digit()
-        && b[3] != b'0'
-        && (b[..3].eq_ignore_ascii_case(b"COM") || b[..3].eq_ignore_ascii_case(b"LPT"))
-}
-
 fn validate_component(name: &str) -> std::result::Result<(), u32> {
     if name.is_empty()
         || name.len() > 255
@@ -3470,12 +3407,7 @@ fn validate_component(name: &str) -> std::result::Result<(), u32> {
         || name.contains('\0')
         || name.ends_with(' ')
         || name.ends_with('.')
-        || is_reserved_windows_name(name)
     {
-        return Err(EINVAL);
-    }
-    #[cfg(windows)]
-    if name.contains(':') {
         return Err(EINVAL);
     }
     Ok(())
@@ -3542,47 +3474,27 @@ fn export_entry(root: &Arc<Dir>, rel: &Path) -> std::result::Result<EntryPath, u
 }
 
 fn file_read_at(file: &File, dst: &mut [u8], offset: u64) -> io::Result<usize> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
         file.read_at(dst, offset)
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        file.seek_read(dst, offset)
-    }
 }
 
 fn file_write_at(file: &File, src: &[u8], offset: u64) -> io::Result<usize> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
         file.write_at(src, offset)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        file.seek_write(src, offset)
     }
 }
 
 fn configure_open_options(oo: &mut OpenOptions, mode: Option<u32>) {
     oo.follow(FollowSymlinks::No);
-    #[cfg(unix)]
     {
         use cap_tempfile::cap_std::fs::OpenOptionsExt;
         if let Some(m) = mode {
             oo.mode(m & HOST_MODE_MASK);
         }
         oo.custom_flags(libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use cap_tempfile::cap_std::fs::OpenOptionsExt;
-        let _ = mode;
-        // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE allows POSIX-like rename/unlink while open
-        oo.share_mode(1 | 2 | 4);
     }
 }
 
@@ -3600,23 +3512,9 @@ fn open_cow_path(
     mode: Option<u32>,
 ) -> std::result::Result<(File, Metadata), u32> {
     configure_open_options(options, mode);
-    #[cfg(windows)]
-    {
-        use cap_tempfile::cap_std::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
 
     let file = open_nofollow(options, path)?;
     let meta = Metadata::from_file(&file).map_err(io_to_errno)?;
-    #[cfg(windows)]
-    {
-        use cap_tempfile::cap_std::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(EACCES);
-        }
-    }
     Ok((file, meta))
 }
 
@@ -3632,19 +3530,12 @@ fn open_backing_file(path: &EntryPath) -> std::result::Result<(File, Metadata), 
 }
 
 fn set_handle_mode(file: &File, mode: u32) -> io::Result<()> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(mode & HOST_MODE_MASK))
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (file, mode);
-        Ok(())
-    }
 }
 
-#[cfg(unix)]
 fn set_unix_mode_at(dir: &Dir, leaf: &std::ffi::OsStr, mode: u32) -> std::result::Result<(), u32> {
     use std::ffi::CString;
     use std::os::fd::AsRawFd;
@@ -3669,7 +3560,6 @@ fn set_unix_mode_at(dir: &Dir, leaf: &std::ffi::OsStr, mode: u32) -> std::result
     }
 }
 
-#[cfg(unix)]
 fn set_unix_mode(path: &EntryPath, mode: u32) -> std::result::Result<(), u32> {
     use std::ffi::OsStr;
 
@@ -3690,81 +3580,37 @@ fn set_unix_mode(path: &EntryPath, mode: u32) -> std::result::Result<(), u32> {
     }
 }
 
-#[cfg(not(unix))]
-fn set_unix_mode(_path: &EntryPath, _mode: u32) -> std::result::Result<(), u32> {
-    Ok(())
-}
-
 fn create_symlink(target: &str, path: &EntryPath) -> std::result::Result<(), u32> {
-    #[cfg(unix)]
     {
         path.root
             .symlink_contents(target, &path.rel)
             .map_err(io_to_errno)
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (target, path);
-        Err(EOPNOTSUPP)
-    }
 }
 
 fn meta_ino(meta: &Metadata, rel_path: &Path) -> u64 {
-    #[cfg(unix)]
     {
         use cap_tempfile::cap_std::fs::MetadataExt;
         let _ = rel_path;
         meta.ino()
     }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        let norm = rel_path.to_string_lossy().replace('\\', "/");
-        if norm.is_empty() {
-            return 1;
-        }
-        // Stable deterministic FNV-1a 64-bit hash for synthetic Windows inodes (never 0 or 1)
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in norm.as_bytes() {
-            h ^= *b as u64;
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        h | 2
-    }
 }
 
 fn meta_perm(meta: &Metadata) -> u32 {
-    #[cfg(unix)]
     {
         use cap_tempfile::cap_std::fs::MetadataExt;
         meta.mode() & 0o7777
     }
-    #[cfg(not(unix))]
-    {
-        if meta.is_dir() {
-            0o755
-        } else if meta.permissions().readonly() {
-            0o444
-        } else {
-            0o644
-        }
-    }
 }
 
 fn meta_nlink(meta: &Metadata) -> u64 {
-    #[cfg(unix)]
     {
         use cap_tempfile::cap_std::fs::MetadataExt;
         meta.nlink()
     }
-    #[cfg(not(unix))]
-    {
-        if meta.is_dir() { 2 } else { 1 }
-    }
 }
 
 fn meta_times(meta: &Metadata) -> (u64, u64, u64, u64, u64, u64) {
-    #[cfg(unix)]
     {
         use cap_tempfile::cap_std::fs::MetadataExt;
         (
@@ -3775,19 +3621,6 @@ fn meta_times(meta: &Metadata) -> (u64, u64, u64, u64, u64, u64) {
             meta.ctime().max(0) as u64,
             meta.ctime_nsec().max(0) as u64,
         )
-    }
-    #[cfg(not(unix))]
-    {
-        let to_pair = |res: io::Result<cap_tempfile::cap_std::time::SystemTime>| -> (u64, u64) {
-            res.ok()
-                .and_then(|t| t.into_std().duration_since(UNIX_EPOCH).ok())
-                .map(|d| (d.as_secs(), d.subsec_nanos() as u64))
-                .unwrap_or((0, 0))
-        };
-        let (as_, an) = to_pair(meta.accessed());
-        let (ms, mn) = to_pair(meta.modified());
-        let (cs, cn) = to_pair(meta.created());
-        (as_, an, ms, mn, cs, cn)
     }
 }
 
@@ -3815,19 +3648,10 @@ fn meta_to_qid(meta: &Metadata, rel_path: &Path) -> (u8, u32, u64) {
 }
 
 fn io_to_errno(e: io::Error) -> u32 {
-    #[cfg(unix)]
     if let Some(raw) = e.raw_os_error()
         && raw > 0
     {
         return raw as u32;
-    }
-    #[cfg(windows)]
-    if let Some(raw) = e.raw_os_error() {
-        match raw {
-            32 | 33 => return EBUSY, // ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION
-            145 => return ENOTEMPTY, // ERROR_DIR_NOT_EMPTY
-            _ => {}
-        }
     }
     match e.kind() {
         io::ErrorKind::NotFound => ENOENT,
@@ -3963,16 +3787,10 @@ mod tests {
             cap_tempfile::ambient_authority(),
         )?);
         let moved = temp.path().join("moved");
-        #[cfg(not(windows))]
         {
             fs::rename(&path, &moved)?;
             fs::create_dir(&path)?;
             fs::write(path.join("note"), b"replacement")?;
-        }
-        #[cfg(windows)]
-        {
-            // The open export handle denies delete sharing, which also prevents renaming.
-            fs::rename(&path, &moved).expect_err("Windows holds the export directory open");
         }
         let mut layer = CowLayer::default();
         assert_eq!(
@@ -3985,12 +3803,6 @@ mod tests {
             })
             .unwrap();
         layer.commit(&root, "/work")?;
-        #[cfg(windows)]
-        {
-            drop(root);
-            fs::rename(&path, &moved)?;
-        }
-        #[cfg(not(windows))]
         assert_eq!(fs::read(path.join("note"))?, b"replacement");
         assert_eq!(fs::read(moved.join("note"))?, b"editedal");
         assert_eq!(fs::read_dir(moved)?.count(), 1);
@@ -4062,7 +3874,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn chmod_updates_modes_on_exported_files_and_directories() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
@@ -4106,49 +3917,17 @@ mod tests {
                 mtime: 0,
             },
         );
-        assert!(
-            layer
-                .commit(
-                    &Arc::new(Dir::open_ambient_dir(
-                        host.path(),
-                        cap_tempfile::ambient_authority()
-                    )?),
-                    "/work"
-                )
-                .is_err()
+        let result = layer.commit(
+            &Arc::new(Dir::open_ambient_dir(
+                host.path(),
+                cap_tempfile::ambient_authority(),
+            )?),
+            "/work",
         );
+        assert!(result.is_err(), "commit unexpectedly Ok: {result:?}");
         assert_eq!(fs::read(host.path().join("keep.txt"))?, b"original");
         assert_eq!(layer.entries.len(), 2);
         assert_eq!(fs::read_dir(host.path())?.count(), 2);
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn failed_symlink_commit_preserves_the_overlay() -> Result<()> {
-        let host = tempfile::tempdir()?;
-        fs::write(host.path().join("entry"), b"workspace data")?;
-        let mut layer = CowLayer::default();
-        layer.entries.insert(
-            "alias".into(),
-            CowEntry::Symlink {
-                target: "entry".into(),
-                mtime: 0,
-            },
-        );
-        assert!(
-            layer
-                .commit(
-                    &Arc::new(Dir::open_ambient_dir(
-                        host.path(),
-                        cap_tempfile::ambient_authority()
-                    )?),
-                    "/work"
-                )
-                .is_err()
-        );
-        assert!(layer.entries.contains_key("alias"));
-        assert_eq!(fs::read(host.path().join("entry"))?, b"workspace data");
         Ok(())
     }
 
@@ -4180,7 +3959,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn cow_reads_require_a_direct_file() -> Result<()> {
         let host = tempfile::tempdir()?;
@@ -4271,7 +4049,6 @@ mod tests {
         session.handle(exports, TLCREATE, 1, &w.buf[HDR_LEN..])
     }
 
-    #[cfg(unix)]
     fn p9_mkdir(
         session: &mut P9ConnSession,
         exports: &Mutex<HashMap<String, Arc<ExportSpec>>>,
@@ -4387,7 +4164,6 @@ mod tests {
 
         fs::create_dir_all(host.path().join("ro_dir/sub"))?;
         fs::write(host.path().join("ro_dir/sub/file.txt"), b"locked")?;
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(
@@ -4623,10 +4399,9 @@ mod tests {
     }
 
     #[test]
-    fn validate_component_rejects_trailing_whitespace_dots_and_reserved_names() {
+    fn validate_component_rejects_trailing_whitespace_dots_and_separators() {
         for bad in [
-            "", ".", "..", "a/b", "a\\b", "a\0b", ".env ", ".env.", "file ", "file.", "CON",
-            "con.txt", "PRN", "AUX.env", "nul", "COM1", "com9.log", "LPT1", "lpt9.bin",
+            "", ".", "..", "a/b", "a\\b", "a\0b", ".env ", ".env.", "file ", "file.",
         ] {
             assert_eq!(
                 validate_component(bad),
@@ -4634,21 +4409,11 @@ mod tests {
                 "should reject {bad:?}"
             );
         }
-        for ok in [
-            ".env",
-            ".gitignore",
-            "file.txt",
-            "console",
-            "COM0",
-            "LPT0",
-            "COM10",
-            "null",
-        ] {
+        for ok in [".env", ".gitignore", "file.txt", "console", "normal.txt"] {
             assert!(validate_component(ok).is_ok(), "should accept {ok:?}");
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn host_writes_and_cow_commits_strip_setuid_and_setgid_bits() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
