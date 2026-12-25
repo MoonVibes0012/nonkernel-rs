@@ -32,8 +32,10 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
   `exec --show-diff` prints hunks for changed text files and JSON adds
   `cow_text_diffs`. Shipped: shared `Vm::workspace_text_hunks` feeds the same
   hunks into MCP `vm_diff` / `vm_branch_exec` (`text_diffs`) and the `serve`
-  NDJSON `diff` response. Remaining optional follow-up: disk-backed spill for
-  huge (>100 MiB) staged artifacts.
+  NDJSON `diff` response. Shipped: `exec --pkg NAME[,NAME]` pre-installs Alpine
+  apk packages as root before the command; with `--disk` the persistent overlay
+  upperdir keeps them across later offline boots. Remaining optional follow-up:
+  disk-backed spill for huge (>100 MiB) staged artifacts.
 
 ### 2. Structured Post-Run Security Verdict / Gate Report (`--report`) — *Implemented (exec)*; `audit-pkg --json` ships the package scorecard
 - `unkernel-rs exec --report` aggregates host-side telemetry into one JSON verdict (`PASS` / `ERROR` / `SUSPICIOUS`) with isolation posture (`sandbox_enabled`, `landlock_abi`, `net_enabled`, `jit`, `data_disk`), blocked DNS/TCP decisions, sensitive `fs.op` reads, decrypted-TX and unexpected POST/PUT writes, unique comms and observed domains, pending approvals, boot/JIT stats, and `:cow` workspace diffs. Pure aggregation lives in `src/report.rs` with unit tests.

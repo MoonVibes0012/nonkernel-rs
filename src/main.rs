@@ -481,6 +481,11 @@ enum Commands {
         #[arg(long)]
         commit_cow: bool,
 
+        /// Pre-install Alpine apk package(s) as root before the command (repeatable or comma-separated,
+        /// e.g. `--pkg jq --pkg python3`); requires `--net`, and persists across boots with `--disk`
+        #[arg(long = "pkg", value_delimiter = ',')]
+        packages: Vec<String>,
+
         /// Program and arguments to run inside Linux (pass after `--`)
         #[arg(required = true, trailing_var_arg = true)]
         cmd: Vec<String>,
@@ -768,9 +773,10 @@ fn run() -> Result<i32> {
             json,
             show_diff,
             commit_cow,
+            packages,
             cmd,
         } => cmd_exec(
-            vm, user, cwd, env, timeout_ms, stdin, json, show_diff, commit_cow, cmd,
+            vm, user, cwd, env, timeout_ms, stdin, json, show_diff, commit_cow, packages, cmd,
         ),
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
@@ -1003,6 +1009,19 @@ fn host_mem_mib() -> Option<u64> {
 /// (guest_path, rel_path, host baseline bytes, staged overlay bytes).
 type CowTextSource = (String, String, Option<Vec<u8>>, Option<Vec<u8>>);
 
+/// Package names go straight into a guest shell `apk add` command, so keep the
+/// character set strictly limited to apk name grammar and reject shell metachars.
+fn validate_apk_package(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+    if !ok {
+        bail!("invalid --pkg name {name:?}; allowed characters are A-Z a-z 0-9 . _ - +");
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cmd_exec(
     vm_args: CommonVmArgs,
@@ -1014,6 +1033,7 @@ fn cmd_exec(
     json: bool,
     show_diff: bool,
     commit_cow: bool,
+    packages: Vec<String>,
     cmd: Vec<String>,
 ) -> Result<i32> {
     let mut env = BTreeMap::new();
@@ -1036,9 +1056,59 @@ fn cmd_exec(
     if vm_args.report {
         vm_args.report_events = Some(Arc::new(Mutex::new(Vec::new())));
     }
-    let cfg = vm_args.to_vm_config()?;
+    let mut cfg = vm_args.to_vm_config()?;
+    if !packages.is_empty() {
+        if vm_args.offline {
+            bail!(
+                "--pkg requires network access to download packages; remove --offline (or preinstall with --net once and reuse --disk)"
+            );
+        }
+        for name in &packages {
+            validate_apk_package(name)?;
+        }
+        let distro_ok = cfg.distro.as_ref().map(|d| d == "alpine").unwrap_or(true);
+        if !distro_ok {
+            bail!(
+                "--pkg uses Alpine apk and currently supports the alpine distro (got {:?})",
+                cfg.distro
+            );
+        }
+        if !cfg.net.enabled {
+            bail!(
+                "--pkg requires outbound networking: pass --net (apk fetches dl-cdn.alpinelinux.org)"
+            );
+        }
+        if cfg.net.allow_hosts.is_empty() {
+            cfg.net
+                .allow_hosts
+                .push("dl-cdn.alpinelinux.org".to_string());
+        }
+    }
     let cfg_for_report = cfg.clone();
     let vm = Vm::boot(cfg)?;
+
+    if !packages.is_empty() {
+        let mut setup = String::from(
+            "sed -i 's|https://dl-cdn.alpinelinux.org|http://dl-cdn.alpinelinux.org|g' /etc/apk/repositories 2>/dev/null || true; \
+             apk add --no-cache",
+        );
+        for name in &packages {
+            setup.push(' ');
+            setup.push_str(name);
+        }
+        let mut install_opts = ExecOptions::shell(&setup);
+        install_opts.user = Some("root".to_string());
+        install_opts.timeout_ms = Some(180_000);
+        let install = vm.exec(&install_opts)?;
+        if install.exit_code != Some(0) {
+            bail!(
+                "apk add {:?} failed (exit {:?}): {}",
+                packages,
+                install.exit_code,
+                install.stderr_lossy()
+            );
+        }
+    }
 
     let mut exec_opts = ExecOptions::new(&cmd[0], &cmd[1..]);
     exec_opts.user = user;

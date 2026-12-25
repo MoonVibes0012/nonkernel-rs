@@ -76,7 +76,8 @@ kernel/rootfs across restarts.
 |---|---|
 | `exec --distro debian --mem 384 -- …` | Debian 13.7 (trixie) aarch64 boots; `uname -a` → `aarch64 GNU/Linux`; `/etc/os-release` matches after the optional ~75 MiB `debian.erofs` pull (not downloaded by default `fetch`) |
 | `exec --image alpine:3.21 -- …` | OCI/Docker Hub pull over HTTPS (insecure-TLS proxy flag) and COW rootfs boot; `/etc/apk` present |
-| `--disk ./state.ext4` (two boots) | ext4 `/dev/wdb` mounted at `/data`; marker file survives a second offline boot; sparse 4 GiB host file |
+| `--disk ./state.ext4` (two boots) | ext4 `/dev/wdb` mounted at `/data`; marker file survives a second offline boot; sparse 4 GiB host file; with `--disk`, the overlay upperdir lives under `/data/distros/<distro>/upper`, so `apk add` packages persist too |
+| `exec --net --disk ./state.ext4 --pkg jq -- jq --version` | `--pkg` pre-installs Alpine packages as root over the HTTP mirror before the user command; a second `--offline --disk` boot reuses the persisted binary. Guard rails fail fast on `--offline`, missing `--net`, and shell-metacharacter package names |
 | `--sinkhole --audit` | DNS/TCP answered locally; JSONL emits `net.dns`, `net.connect`, `net.http`, `net.tls_decrypted` |
 | `-p 127.0.0.1:HOST:GUEST` publish | Host TCP listener forwards into the guest; guest `nc` response reaches the host client |
 | MCP `vm_snapshot` / `vm_branch_exec` / `vm_inspect` | Named in-memory snapshot, isolated branch exec, and VMI process list all return JSON |

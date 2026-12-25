@@ -364,6 +364,35 @@ fn cli_shell_piped_stdin_runs_commands_and_exits_on_eof() {
 }
 
 #[test]
+fn cli_pkg_flag_rejects_offline_missing_net_and_unsafe_names() {
+    let bin = env!("CARGO_BIN_EXE_unkernel-rs");
+
+    let offline = Command::new(bin)
+        .args(["exec", "--offline", "--pkg", "jq", "--", "true"])
+        .output()
+        .expect("run offline --pkg");
+    assert_ne!(offline.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&offline.stderr);
+    assert!(err.contains("--pkg requires network"), "stderr: {err}");
+
+    let no_net = Command::new(bin)
+        .args(["exec", "--pkg", "jq", "--", "true"])
+        .output()
+        .expect("run no-net --pkg");
+    assert_ne!(no_net.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&no_net.stderr);
+    assert!(err.contains("requires outbound"), "stderr: {err}");
+
+    let unsafe_name = Command::new(bin)
+        .args(["exec", "--net", "--pkg", "jq;rm", "--", "true"])
+        .output()
+        .expect("run unsafe --pkg name");
+    assert_ne!(unsafe_name.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&unsafe_name.stderr);
+    assert!(err.contains("invalid --pkg name"), "stderr: {err}");
+}
+
+#[test]
 fn persistent_disk_and_snapshot_cow() {
     let dir = TempDir::new().expect("tempdir");
     let disk_path = dir.path().join("state.ext4");

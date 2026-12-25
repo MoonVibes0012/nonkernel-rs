@@ -231,10 +231,11 @@ unkernel-rs exec --sandbox --sinkhole --time-warp --audit -- wget -qO- https://e
 # Host-side secret injection (guest only sees UK_SECRET_* placeholder; real value injected in HTTPS headers)
 unkernel-rs exec --sandbox --secret GITHUB_TOKEN@api.github.com -- sh -c 'wget -qO- --header="Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user'
 
-# Persistent sparse 4 GiB ext4 overlay disk + immutable COW snapshot reuse
-unkernel-rs exec --sandbox --net --allow-host alpinelinux.org \
-  --disk ./state.ext4 -u root -- apk add --no-cache jq
-unkernel-rs exec --sandbox --offline --disk ./state.ext4 --disk-snapshot -- jq --version
+# Install Alpine apk packages before the command; with --disk they persist across offline boots
+unkernel-rs exec --net --disk ./state.ext4 --pkg jq,python3 -- jq --version
+unkernel-rs exec --offline --disk ./state.ext4 -- jq --version
+# Equivalent manual root apk flow on the persistent overlay (HTTP mirror avoids guest CA setup)
+unkernel-rs exec --net --disk ./state.ext4 -u root -- apk add --no-cache jq
 
 # Boot Debian 13, or any Docker Hub / OCI image (--image)
 unkernel-rs exec --distro debian --mem 384 -- uname -a
