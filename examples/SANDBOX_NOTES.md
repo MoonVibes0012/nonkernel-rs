@@ -36,12 +36,23 @@ kernel/rootfs across restarts.
 
 ## Local verification on this headless x86_64 VM
 
+The reproducible gate is:
+
+```bash
+scripts/verify-sandbox.sh --proxy --fetch --smoke
+```
+
+`--proxy` sets `UNKERNEL_RS_TLS_INSECURE=1` for the TLS-intercepting sandbox
+network; `--fetch` downloads pinned artifacts; `--smoke` boots the cached
+guest. Artifact SHA-256 and OCI digest verification remain enforced.
+
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`,
   and `cargo check --locked --all-targets` green on this VM
   (Rust 1.100.1, x86_64, 2 vCPU, 4 GiB RAM).
 - `UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2`:
   147 library unit tests + 6 binary unit tests + 1 custom-network integration
-  test + 44 VM integration tests, 0 failed (SMP JIT, OCI Alpine import,
+  test + 44 VM integration tests + 1 virtual-switch integration test,
+  0 failed (SMP JIT, OCI Alpine import,
   mitm/sinkhole TLS, VMI, RAM snapshots, `serve` sandbox handshake).
 - Without `UNKERNEL_RS_TLS_INSECURE=1`, the only live-network failure observed
   was `oci_image_import_runs_alpine_without_docker`: the Docker Hub TLS
