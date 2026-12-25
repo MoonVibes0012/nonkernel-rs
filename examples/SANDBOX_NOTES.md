@@ -69,6 +69,20 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | MCP `vm_snapshot` / `vm_branch_exec` / `vm_inspect` | Named in-memory snapshot, isolated branch exec, and VMI process list all return JSON |
 | `serve` NDJSON `snapshot` / `restore` | Snapshot recorded (`ok:true`); restore reports `restored:"s1"` with fresh boot timings |
 | `--net` outbound TLS | TCP/DNS egress exists; guest `wget` fails certificate verification behind the host MITM CA. Allow/deny policy itself is covered by Rust + Python tests; real external TLS depends on the network policy |
+| `--sandbox` serve ready | Landlock ABI v3 reports `enabled: true`, `net_blocked: false`; `--require-sandbox` exits green on this host and fails closed when Landlock is unavailable (unit-tested) |
+| `--console` | Early kernel log (~102 lines, version banner, command line, memory zones) streams to guest stderr |
+| `--tcp-console 127.0.0.1:PORT` | Listener binds and accepts; bytes are pushed only to attached PTY clients during interactive use (non-interactive `exec` emits no console stream) |
+| `--secret NAME=HOST_ENV@host` | Guest receives a random `UK_SECRET_NAME_<16hex>` placeholder; the host value is injected only on allowed-host HTTPS flows |
+| `--vmi-tls --tls-keylog --audit` | `net.tls_decrypted` audit event emitted; real key-log material and MITM TLS paths are covered by the Rust TLS integration tests (offline sinkhole answers plain HTTP) |
+| `cargo build --release --examples` | Remaining example `python_warm_snapshot` builds as a release binary |
+
+### Lockfile note
+
+`Cargo.lock` still lists target-specific `windows-sys` crates as transitive
+optional entries; Cargo retains them for all platforms when resolving, and the
+current Linux build ignores them. Removing the entries by hand would break
+`--locked` consistency for cargo resolution without shrinking any compiled
+artifact, so the lockfile is regenerated through normal `cargo` updates only.
 
 ## Removed: unusable in a display-less, Linux-only sandbox
 
