@@ -30,6 +30,9 @@ classifiers = [
 [project.scripts]
 unkernel-mcp = "unkernel_rs.mcp:main"
 
+[dependency-groups]
+dev = ["pytest>=8,<9"]
+
 [project.urls]
 Homepage = "https://github.com/MoonVibes0012/unkernel-rs"
 Repository = "https://github.com/MoonVibes0012/unkernel-rs"

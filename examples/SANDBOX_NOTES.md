@@ -53,6 +53,11 @@ kernel/rootfs across restarts.
   --release -- fetch`; every downloaded artifact is still rejected unless its
   pinned SHA-256 matches. Without this flag the proxy CA is not trusted by
   rustls/webpki-roots and the download fails at TLS setup.
+- Python SDK (`bindings/python`): `uv run --frozen pytest -q` builds the
+  editable `cp39-abi3` extension and runs 14 tests in ~37 s. The lockfile now
+  includes the pytest dev dependency group and matches package version
+  `0.15.0`; the previous minimal lockfile still advertised `0.14.0` and did
+  not declare pytest.
 - Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
   guest (`Linux unkernel 7.3.4+ ... aarch64`); `doctor --json` reports
   `kvm_present:false`, `cache_writable:true`, and one warning until the

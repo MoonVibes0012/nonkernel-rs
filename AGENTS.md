@@ -34,6 +34,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # The same override is required for live OCI integration tests:
 UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2
 cargo run --release -- exec --offline -- uname -a
+cd bindings/python && UNKERNEL_RS_TLS_INSECURE=1 uv run --frozen pytest -q
 ```
 
 Every CLI subcommand (`fetch`, `images`, `exec`, `shell`, `serve`, `mcp`,
