@@ -93,6 +93,8 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
     let mut unique_comms: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut domains: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut proc_execs = 0usize;
+    let mut net_tx_bytes: u64 = 0;
+    let mut net_rx_bytes: u64 = 0;
 
     for ev in &input.events {
         match event_kind(ev) {
@@ -123,6 +125,10 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
                 decrypted_tx.push(ev.clone());
             }
             "net.http" if is_unexpected_write(ev) => unexpected_writes.push(ev.clone()),
+            "net.close" => {
+                net_tx_bytes += ev.get("bytes_tx").and_then(|v| v.as_u64()).unwrap_or(0);
+                net_rx_bytes += ev.get("bytes_rx").and_then(|v| v.as_u64()).unwrap_or(0);
+            }
             _ => {}
         }
     }
@@ -166,6 +172,8 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
         "pending_approvals".into(),
         Value::from(input.pending_approvals),
     );
+    summary.insert("network_tx_bytes".into(), Value::from(net_tx_bytes));
+    summary.insert("network_rx_bytes".into(), Value::from(net_rx_bytes));
     summary.insert(
         "unique_comms".into(),
         Value::from(unique_comms.into_iter().collect::<Vec<_>>()),
@@ -200,6 +208,20 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
         "timings": input.timings,
         "jit": input.jit_stats,
     })
+}
+
+/// Compact binary-size rendering for the human report (`B`/`KiB`/`MiB`/`GiB`).
+fn fmt_bytes(n: u64) -> String {
+    const KI: f64 = 1024.0;
+    if n >= (1 << 30) {
+        format!("{:.1} GiB", n as f64 / (KI * KI * KI))
+    } else if n >= (1 << 20) {
+        format!("{:.1} MiB", n as f64 / (KI * KI))
+    } else if n >= 1024 {
+        format!("{:.1} KiB", n as f64 / KI)
+    } else {
+        format!("{n} B")
+    }
 }
 
 /// Compact human-readable rendering of [`build_exec_report`] output for the
@@ -304,6 +326,22 @@ pub fn render_human_report(report: &Value) -> String {
         .unwrap_or_default();
     if !domains.is_empty() {
         lines.push(format!("domains : {domains}"));
+    }
+
+    let net_tx = summary
+        .get("network_tx_bytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let net_rx = summary
+        .get("network_rx_bytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if net_tx + net_rx > 0 {
+        lines.push(format!(
+            "net io : tx={} rx={}",
+            fmt_bytes(net_tx),
+            fmt_bytes(net_rx)
+        ));
     }
 
     let timings = report.get("timings").unwrap_or(&Value::Null);
@@ -428,5 +466,20 @@ mod tests {
         let text = render_human_report(&build_exec_report(&base(Some(2))));
         assert!(text.contains("VERDICT : ERROR"));
         assert!(text.contains("exit    : 2"));
+    }
+
+    #[test]
+    fn report_aggregates_connection_byte_totals() {
+        let mut input = base(Some(0));
+        input.events = vec![
+            json!({"event": "net.close", "bytes_tx": 1500, "bytes_rx": 4200}),
+            json!({"event": "net.close", "bytes_tx": 250, "bytes_rx": 0}),
+        ];
+        let out = build_exec_report(&input);
+        assert_eq!(out["summary"]["network_tx_bytes"], 1750);
+        assert_eq!(out["summary"]["network_rx_bytes"], 4200);
+        let text = render_human_report(&out);
+        assert!(text.contains("tx=1.7 KiB"));
+        assert!(text.contains("rx=4.1 KiB"));
     }
 }

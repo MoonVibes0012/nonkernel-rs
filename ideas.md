@@ -34,8 +34,10 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 - Shipped: compact human summary for non-JSON `exec --report`
   (`src/report.rs::render_human_report`) — verdict/exit, isolation posture,
   event counters, comms/domains, boot timings, and COW diffs; `--json` keeps
-  the full machine object. Remaining optional follow-up: per-target TX/RX byte
-  totals, and frozen-time accounting in the verdict.
+  the full machine object. Shipped: aggregate connection TX/RX byte totals in
+  the verdict (`network_tx_bytes` / `network_rx_bytes`, human `net io` line
+  from `net.close` records). Remaining optional follow-up: per-target
+  (host/port) byte breakdown, and frozen-time accounting in the verdict.
 
 ### 3. Direct OCI Image Support (`--image <ref>`) — *Implemented*
 - Shipped in `src/oci.rs` + `src/main.rs`: Registry v2 pull with per-layer size/SHA-256 verification, gzip/tar unpack with whiteouts, cached private rootfs, and verified on `alpine:3.21` and `debian:bookworm-slim` in this fork.
