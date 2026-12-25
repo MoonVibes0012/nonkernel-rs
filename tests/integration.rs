@@ -335,6 +335,35 @@ fn cli_serve_ndjson_with_landlock_sandbox() {
 }
 
 #[test]
+fn cli_shell_piped_stdin_runs_commands_and_exits_on_eof() {
+    let bin = env!("CARGO_BIN_EXE_unkernel-rs");
+    let mut child = Command::new(bin)
+        .args(["shell", "--offline"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn unkernel-rs shell");
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "echo PIPE_SHELL_TOKEN_42").unwrap();
+        stdin.flush().unwrap();
+        drop(stdin); // close stdin -> guest sh sees EOF and exits
+    }
+    let output = child.wait_with_output().expect("wait shell child");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("PIPE_SHELL_TOKEN_42"),
+        "stdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn persistent_disk_and_snapshot_cow() {
     let dir = TempDir::new().expect("tempdir");
     let disk_path = dir.path().join("state.ext4");

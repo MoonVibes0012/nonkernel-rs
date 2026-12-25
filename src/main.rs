@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -483,7 +483,8 @@ enum Commands {
         cmd: Vec<String>,
     },
 
-    /// Boot Linux and attach an interactive PTY shell
+    /// Boot Linux and attach an interactive PTY shell; when stdin is piped
+    /// (no TTY, headless/CI) it bridges a guest `sh -s` and exits on EOF.
     Shell {
         #[command(flatten)]
         vm: CommonVmArgs,
@@ -1266,13 +1267,24 @@ fn cmd_wrap_mcp(
 fn cmd_shell(vm_args: CommonVmArgs, user: Option<String>, cwd: Option<String>) -> Result<i32> {
     let cfg = vm_args.to_vm_config()?;
     let vm = Vm::boot(cfg)?;
-    let (cols, rows) = terminal_size();
 
-    let _raw = RawModeGuard::enter();
-
-    let code = vm.interactive_pty(cols, rows, user.as_deref(), cwd.as_deref(), None, &[])?;
-    vm.shutdown();
-    Ok(code)
+    if std::io::stdin().is_terminal() {
+        let (cols, rows) = terminal_size();
+        let _raw = RawModeGuard::enter();
+        let code = vm.interactive_pty(cols, rows, user.as_deref(), cwd.as_deref(), None, &[])?;
+        vm.shutdown();
+        Ok(code)
+    } else {
+        // Piped/redirected stdin in a headless agent/CI sandbox: bridge a guest
+        // `sh -s` over the stdio pipe protocol so stdin EOF terminates the session
+        // instead of leaving the PTY REPL blocked waiting for a real terminal.
+        let mut opts = ExecOptions::new("sh", ["-s"]);
+        opts.user = user;
+        opts.cwd = cwd;
+        let code = vm.run_stdio_pipes(&opts)?;
+        vm.shutdown();
+        Ok(code)
+    }
 }
 
 fn write_json_line(out: &Arc<Mutex<io::Stdout>>, value: &impl Serialize) -> Result<()> {

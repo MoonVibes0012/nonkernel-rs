@@ -54,7 +54,7 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 | `doctor --json` | READY; reports `kvm_present:false` informally; cache writable; 0 warnings once artifacts are cached |
 | `images` | Lists cached `alpine.erofs` with size and release |
 | `exec --offline -- …` | Boots Alpine aarch64; shell math/env/identity commands exit 0 |
-| `shell` | REPL works on piped stdin; full PTY mode needs a real terminal (no GUI dependency) |
+| `shell` | TTY → interactive PTY REPL; piped/non-TTY stdin (headless/CI) bridges a guest `sh -s`, streams output, and exits cleanly on EOF |
 | `serve --offline …` | NDJSON ready handshake, `exec` response, clean shutdown; when Landlock is denied the handshake reports `enabled:false` + a reason, and the guest is still bounded by wasmtime StoreLimits/epoch timeouts |
 | `mcp --offline` | `initialize` + `tools/list` (12 tools) + `vm_exec` JSON-RPC over stdio |
 | `wrap-mcp --offline -- …` | stdio bridge to a guest command (`cat`) round-trips bytes |
