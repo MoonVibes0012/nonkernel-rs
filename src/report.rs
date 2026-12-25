@@ -95,6 +95,8 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
     let mut proc_execs = 0usize;
     let mut net_tx_bytes: u64 = 0;
     let mut net_rx_bytes: u64 = 0;
+    let mut net_conn: std::collections::BTreeMap<(String, u16), (u64, u64, u32)> =
+        std::collections::BTreeMap::new();
 
     for ev in &input.events {
         match event_kind(ev) {
@@ -126,12 +128,44 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
             }
             "net.http" if is_unexpected_write(ev) => unexpected_writes.push(ev.clone()),
             "net.close" => {
-                net_tx_bytes += ev.get("bytes_tx").and_then(|v| v.as_u64()).unwrap_or(0);
-                net_rx_bytes += ev.get("bytes_rx").and_then(|v| v.as_u64()).unwrap_or(0);
+                let tx = ev.get("bytes_tx").and_then(|v| v.as_u64()).unwrap_or(0);
+                let rx = ev.get("bytes_rx").and_then(|v| v.as_u64()).unwrap_or(0);
+                net_tx_bytes += tx;
+                net_rx_bytes += rx;
+                let host = ev
+                    .get("domain")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| ev.get("ip").and_then(|v| v.as_str()))
+                    .unwrap_or("?")
+                    .to_string();
+                let port = ev.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                let entry = net_conn.entry((host, port)).or_insert((0, 0, 0));
+                entry.0 += tx;
+                entry.1 += rx;
+                entry.2 += 1;
             }
             _ => {}
         }
     }
+
+    let mut network_connections: Vec<Value> = net_conn
+        .into_iter()
+        .map(|((host, port), (tx, rx, close_count))| {
+            serde_json::json!({
+                "host": host,
+                "port": port,
+                "tx_bytes": tx,
+                "rx_bytes": rx,
+                "close_count": close_count,
+            })
+        })
+        .collect();
+    network_connections.sort_by(|a, b| {
+        let ta = a["tx_bytes"].as_u64().unwrap_or(0) + a["rx_bytes"].as_u64().unwrap_or(0);
+        let tb = b["tx_bytes"].as_u64().unwrap_or(0) + b["rx_bytes"].as_u64().unwrap_or(0);
+        tb.cmp(&ta)
+    });
+    network_connections.truncate(10);
 
     let suspicious = !blocked_network.is_empty()
         || !sensitive_reads.is_empty()
@@ -174,6 +208,10 @@ pub fn build_exec_report(input: &ExecReportInput) -> Value {
     );
     summary.insert("network_tx_bytes".into(), Value::from(net_tx_bytes));
     summary.insert("network_rx_bytes".into(), Value::from(net_rx_bytes));
+    summary.insert(
+        "network_connections".into(),
+        Value::Array(network_connections),
+    );
     summary.insert(
         "unique_comms".into(),
         Value::from(unique_comms.into_iter().collect::<Vec<_>>()),
@@ -343,6 +381,22 @@ pub fn render_human_report(report: &Value) -> String {
             fmt_bytes(net_rx)
         ));
     }
+    if let Some(conns) = summary
+        .get("network_connections")
+        .and_then(|v| v.as_array())
+    {
+        for c in conns.iter().take(5) {
+            let host = c.get("host").and_then(|v| v.as_str()).unwrap_or("?");
+            let port = c.get("port").and_then(|v| v.as_u64()).unwrap_or(0);
+            let tx = c.get("tx_bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+            let rx = c.get("rx_bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+            lines.push(format!(
+                "    {host}:{port} tx={} rx={}",
+                fmt_bytes(tx),
+                fmt_bytes(rx)
+            ));
+        }
+    }
 
     let timings = report.get("timings").unwrap_or(&Value::Null);
     if let (Some(total), Some(ready), Some(peak)) = (
@@ -481,5 +535,26 @@ mod tests {
         let text = render_human_report(&out);
         assert!(text.contains("tx=1.7 KiB"));
         assert!(text.contains("rx=4.1 KiB"));
+    }
+
+    #[test]
+    fn report_groups_connections_by_target_sorted_by_volume() {
+        let mut input = base(Some(0));
+        input.events = vec![
+            json!({"event": "net.close", "domain": "example.com", "port": 443, "bytes_tx": 1000, "bytes_rx": 5000}),
+            json!({"event": "net.close", "domain": "example.com", "port": 443, "bytes_tx": 2000, "bytes_rx": 0}),
+            json!({"event": "net.close", "ip": "9.9.9.9", "port": 53, "bytes_tx": 120, "bytes_rx": 300}),
+        ];
+        let out = build_exec_report(&input);
+        let conns = out["summary"]["network_connections"].as_array().unwrap();
+        assert_eq!(conns.len(), 2);
+        assert_eq!(conns[0]["host"], "example.com");
+        assert_eq!(conns[0]["tx_bytes"], 3000);
+        assert_eq!(conns[0]["rx_bytes"], 5000);
+        assert_eq!(conns[0]["close_count"], 2);
+        assert_eq!(conns[1]["host"], "9.9.9.9");
+        let text = render_human_report(&out);
+        assert!(text.contains("example.com:443"));
+        assert!(text.contains("9.9.9.9:53"));
     }
 }
