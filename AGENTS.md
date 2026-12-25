@@ -31,3 +31,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cargo test --release
 cargo run --release -- exec -- uname -a
 ```
+
+Every CLI subcommand (`fetch`, `images`, `exec`, `shell`, `serve`, `mcp`,
+`wrap-mcp`, `audit-pkg`, `bench`, `doctor`, `lab`, `replay`) has a headless
+verification row in `examples/SANDBOX_NOTES.md`; the Rust suite and the Python
+wheel/pytest suite are the required gates before pushing.

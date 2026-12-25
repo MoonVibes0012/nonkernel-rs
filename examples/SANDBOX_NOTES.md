@@ -41,6 +41,22 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 - Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
   guest (`Linux unkernel 7.3.4+ ... aarch64`).
 
+### CLI command matrix (headless, this VM)
+
+| Command | Verified behavior here |
+|---|---|
+| `doctor --json` | READY; reports `kvm_present:false` informally; cache writable; 0 warnings once artifacts are cached |
+| `images` | Lists cached `alpine.erofs` with size and release |
+| `exec --offline -- …` | Boots Alpine aarch64; shell math/env/identity commands exit 0 |
+| `shell` | REPL works on piped stdin; full PTY mode needs a real terminal (no GUI dependency) |
+| `serve --offline …` | NDJSON ready handshake, `exec` response, clean shutdown; Landlock degrades to `enabled:false` |
+| `mcp --offline` | `initialize` + `tools/list` (12 tools) + `vm_exec` JSON-RPC over stdio |
+| `wrap-mcp --offline -- …` | stdio bridge to a guest command (`cat`) round-trips bytes |
+| `audit-pkg --ecosystem custom --cmd … --json` | Scorecard `verdict:"PASS"`; proc.exec and workspace diff telemetry collected |
+| `bench --offline --json` | JIT-on sort 50k ~2.26 s vs interpreter ~3.77 s; boot ~0.49 s; peak RSS ~109 MiB |
+| `lab --nodes 1 --run stats --run macs --json` | Switch0 node boots; port stats and MAC table emitted and exits 0 |
+| `replay <dir> list / inspect / diff-ram` | Records boot + exec `.ukram` steps; inspect metadata and offline RAM diff JSON work |
+
 ## Removed: unusable in a display-less, Linux-only sandbox
 
 | Removed item | Blocker in this sandbox |
@@ -54,8 +70,9 @@ artifacts are still rejected unless their SHA-256 matches the pinned constants.
 
 ## Platform notes
 
-- The build now assumes Linux (`cfg(unix)` / `cfg(target_os = "linux")` branches
-  are unconditional; non-Linux `cfg` gates were deleted).
+- The build assumes Linux: platform `cfg(windows)` / `cfg(target_os = …)` gates
+  (including the remaining test-level gates) were removed; Linux paths are
+  unconditional and `#[cfg(test)]` is the only `cfg` attribute left in the tree.
 - Landlock self-sandboxing reports `enabled: false` with a reason when the
   kernel/container denies the syscall (e.g. kernels older than ABI v4); the VM
   still runs under wasmtime StoreLimits and epoch timeouts.
