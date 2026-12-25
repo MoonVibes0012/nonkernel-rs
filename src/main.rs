@@ -211,6 +211,14 @@ struct CommonVmArgs {
     #[arg(long)]
     audit_file: Option<PathBuf>,
 
+    /// Print a structured end-of-run verdict JSON (verdict, posture, telemetry counters, COW diffs)
+    #[arg(long)]
+    report: bool,
+
+    /// Internal collector for `--report` (not a CLI flag)
+    #[clap(skip)]
+    report_events: Option<Arc<Mutex<Vec<serde_json::Value>>>>,
+
     /// Require host approval before opening outbound TCP connections (implies --net)
     #[arg(long)]
     ask_net: bool,
@@ -298,16 +306,34 @@ impl CommonVmArgs {
             };
             (cb, None)
         } else {
-            let audit_cb = if self.audit {
-                Some(Arc::new(|ev: AuditEvent| {
-                    if let Ok(line) = serde_json::to_string(&ev) {
-                        let mut err = io::stderr().lock();
-                        let _ = writeln!(err, "{line}");
-                        let _ = err.flush();
+            let audit_cb: Option<unkernel_rs::AuditCallback> = {
+                let inner: Option<unkernel_rs::AuditCallback> = if self.audit {
+                    Some(Arc::new(|ev: AuditEvent| {
+                        if let Ok(line) = serde_json::to_string(&ev) {
+                            let mut err = io::stderr().lock();
+                            let _ = writeln!(err, "{line}");
+                            let _ = err.flush();
+                        }
+                    }))
+                } else {
+                    None
+                };
+                match &self.report_events {
+                    Some(collector) => {
+                        let collector = collector.clone();
+                        Some(Arc::new(move |ev: AuditEvent| {
+                            if let Ok(value) = serde_json::to_value(&ev)
+                                && let Ok(mut guard) = collector.lock()
+                            {
+                                guard.push(value);
+                            }
+                            if let Some(inner) = inner.as_ref() {
+                                inner(ev);
+                            }
+                        }))
                     }
-                }) as unkernel_rs::AuditCallback)
-            } else {
-                None
+                    None => inner,
+                }
             };
             let approval_cb = if any_ask {
                 Some(terminal_approval_callback())
@@ -999,7 +1025,12 @@ fn cmd_exec(
         None
     };
 
+    let mut vm_args = vm_args;
+    if vm_args.report {
+        vm_args.report_events = Some(Arc::new(Mutex::new(Vec::new())));
+    }
     let cfg = vm_args.to_vm_config()?;
+    let cfg_for_report = cfg.clone();
     let vm = Vm::boot(cfg)?;
 
     let mut exec_opts = ExecOptions::new(&cmd[0], &cmd[1..]);
@@ -1009,14 +1040,21 @@ fn cmd_exec(
     exec_opts.stdin = stdin_bytes;
     exec_opts.timeout_ms = Some(timeout_ms);
 
-    let res = vm.exec(&exec_opts)?;
+    let exec_outcome = vm.exec(&exec_opts);
+    let (res, exec_error) = match exec_outcome {
+        Ok(res) => (Some(res), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
     let timings = vm.timings();
     let jit = vm.jit_stats();
     let sb = vm.sandbox_status().clone();
     let cow_diffs = vm.diff_all_workspaces();
+    let pending_approvals = vm.pending_approvals().len();
     let code = res
-        .exit_code
-        .unwrap_or_else(|| res.signal.map(|s| 128 + s).unwrap_or(1));
+        .as_ref()
+        .and_then(|r| r.exit_code)
+        .or_else(|| res.as_ref().and_then(|r| r.signal.map(|s| 128 + s)))
+        .unwrap_or(1);
     let mut committed = false;
     if commit_cow && code == 0 && !cow_diffs.is_empty() {
         for d in &cow_diffs {
@@ -1026,13 +1064,51 @@ fn cmd_exec(
     }
     vm.shutdown();
 
+    let report = if vm_args.report {
+        let events = vm_args
+            .report_events
+            .as_ref()
+            .map(|c| c.lock().map(|g| g.clone()).unwrap_or_default())
+            .unwrap_or_default();
+        let workspace_diffs: Vec<serde_json::Value> = cow_diffs
+            .iter()
+            .map(|d| {
+                serde_json::json!({
+                    "guest_path": d.guest_path,
+                    "created": d.created,
+                    "modified": d.modified,
+                    "deleted": d.deleted,
+                })
+            })
+            .collect();
+        let input = unkernel_rs::report::ExecReportInput {
+            command: cmd.clone(),
+            exit_code: res.as_ref().and_then(|r| r.exit_code),
+            signal: res.as_ref().and_then(|r| r.signal),
+            exec_error: exec_error.clone(),
+            sandbox_enabled: sb.enabled,
+            landlock_abi: sb.landlock_abi,
+            net_enabled: cfg_for_report.net.enabled,
+            jit: cfg_for_report.jit,
+            data_disk: cfg_for_report.data_disk.is_some(),
+            pending_approvals,
+            events,
+            timings: serde_json::to_value(&timings)?,
+            jit_stats: serde_json::to_value(&jit)?,
+            workspace_diffs,
+        };
+        Some(unkernel_rs::report::build_exec_report(&input))
+    } else {
+        None
+    };
+
     if json {
-        let payload = serde_json::json!({
-            "stdout": res.stdout_lossy(),
-            "stderr": res.stderr_lossy(),
-            "exit_code": res.exit_code,
-            "signal": res.signal,
-            "pid": res.pid,
+        let mut payload = serde_json::json!({
+            "stdout": res.as_ref().map(|r| r.stdout_lossy()),
+            "stderr": res.as_ref().map(|r| r.stderr_lossy()),
+            "exit_code": res.as_ref().and_then(|r| r.exit_code),
+            "signal": res.as_ref().and_then(|r| r.signal),
+            "pid": res.as_ref().map(|r| r.pid),
             "timings": timings,
             "jit": jit,
             "workspace_diffs": cow_diffs,
@@ -1044,37 +1120,48 @@ fn cmd_exec(
                 "reason": sb.reason,
             }
         });
+        if let Some(report) = report {
+            payload["report"] = report;
+        }
         println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
-        let mut out = io::stdout().lock();
-        out.write_all(&res.stdout)?;
-        out.flush()?;
-        let mut err = io::stderr().lock();
-        err.write_all(&res.stderr)?;
-        if show_diff {
-            for d in &cow_diffs {
-                let status = if committed { "committed" } else { "staged" };
-                let _ = writeln!(
-                    err,
-                    "[unkernel-rs :cow {} ({})]: +{} ~{} -{}",
-                    d.guest_path,
-                    status,
-                    d.created.len(),
-                    d.modified.len(),
-                    d.deleted.len()
-                );
-                for p in &d.created {
-                    let _ = writeln!(err, "  + {p}");
-                }
-                for p in &d.modified {
-                    let _ = writeln!(err, "  ~ {p}");
-                }
-                for p in &d.deleted {
-                    let _ = writeln!(err, "  - {p}");
+        if let Some(res) = &res {
+            let mut out = io::stdout().lock();
+            out.write_all(&res.stdout)?;
+            out.flush()?;
+            let mut err = io::stderr().lock();
+            err.write_all(&res.stderr)?;
+            if show_diff {
+                for d in &cow_diffs {
+                    let status = if committed { "committed" } else { "staged" };
+                    let _ = writeln!(
+                        err,
+                        "[unkernel-rs :cow {} ({})]: +{} ~{} -{}",
+                        d.guest_path,
+                        status,
+                        d.created.len(),
+                        d.modified.len(),
+                        d.deleted.len()
+                    );
+                    for p in &d.created {
+                        let _ = writeln!(err, "  + {p}");
+                    }
+                    for p in &d.modified {
+                        let _ = writeln!(err, "  ~ {p}");
+                    }
+                    for p in &d.deleted {
+                        let _ = writeln!(err, "  - {p}");
+                    }
                 }
             }
+            err.flush()?;
         }
-        err.flush()?;
+        if let Some(report) = report {
+            let mut err = io::stderr().lock();
+            let _ = writeln!(err, "=== unkernel-rs report ===");
+            let _ = writeln!(err, "{}", serde_json::to_string_pretty(&report)?);
+            let _ = err.flush();
+        }
     }
 
     Ok(code)

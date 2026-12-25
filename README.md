@@ -215,6 +215,10 @@ unkernel-rs exec --sandbox -- uname -a
 unkernel-rs exec --sandbox -m ./work:/workspace:cow --show-diff \
   -- sh -c 'echo staged > /workspace/new.txt'
 
+# End-of-run structured verdict (PASS / ERROR / SUSPICIOUS) with posture,
+# blocked-network, sensitive-read, and :cow diff counters
+unkernel-rs exec --audit --report -- sh -c 'npm install --no-audit pkg'
+
 # Zero-MITM HTTPS inspection via SharedMemory key extraction + Wireshark SSLKEYLOGFILE
 unkernel-rs exec --sandbox --vmi-tls --tls-keylog ./sslkeylog.txt --audit \
   -- wget -qO- https://example.com

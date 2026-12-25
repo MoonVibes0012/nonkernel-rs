@@ -29,25 +29,18 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 - Shipped in [`src/fs9p.rs`](src/fs9p.rs) and [`src/host.rs`](src/host.rs): pure-Rust in-memory `:cow` overlay with `WorkspaceDiff`, `WorkspaceSnapshot`, `read_workspace_file`, `discard_workspace`, `commit_workspace`, CLI `--show-diff` / `--commit-cow`, and `serve` NDJSON `diff` / `discard` / `commit` commands.
 - Remaining optional follow-up: unified text diff formatting and disk-backed spill for huge (>100 MiB) staged artifacts.
 
-### 2. Structured Post-Run Security Verdict / Gate Report (`--report`)
-- **Problem:** Raw JSONL streams (`--audit`) are great for live streaming and machine pipelines, but humans and agent orchestrators also want a concise end-of-run verdict (inspired by Drums' episode gate reports).
-- **Idea:** Aggregate `src/monitor.rs` telemetry into an optional end-of-run summary (JSON + compact CLI table):
-  - Isolation posture (`sandbox_enabled`, `landlock_abi`, `net_mode`, `disk_mode`).
-  - Unique contacted domains, DNS queries (allowed vs. refused), TLS SNIs, plaintext HTTP hosts/paths, and total TX/RX bytes per target.
-  - Sensitive credential paths touched or blocked (`.env`, `.npmrc`, `.ssh/*`, `.aws/*`, `.kube/*`, etc.).
-  - Summary of 9P filesystem mutations (and COW diff summary when paired with `--mount-cow`).
-  - Count of interactive approvals requested / allowed / denied and total frozen time.
-- **Value:** One-command supply-chain triage ("what did `npm install <pkg>` try to read, modify, and exfiltrate?") and auditable per-turn receipts for `nono-agent`.
+### 2. Structured Post-Run Security Verdict / Gate Report (`--report`) — *Implemented (exec)*; `audit-pkg --json` ships the package scorecard
+- `unkernel-rs exec --report` aggregates host-side telemetry into one JSON verdict (`PASS` / `ERROR` / `SUSPICIOUS`) with isolation posture (`sandbox_enabled`, `landlock_abi`, `net_enabled`, `jit`, `data_disk`), blocked DNS/TCP decisions, sensitive `fs.op` reads, decrypted-TX and unexpected POST/PUT writes, unique comms and observed domains, pending approvals, boot/JIT stats, and `:cow` workspace diffs. Pure aggregation lives in `src/report.rs` with unit tests.
+- Remaining optional follow-up: compact human table mode, per-target TX/RX byte totals, and frozen-time accounting in the verdict.
 
-### 3. Direct OCI Image Support (`--image <ref>`)
-- **Problem:** Currently `unkernel-rs` boots pre-built upstream `unkernel` `.erofs` distros (`alpine`, `debian`). Testing arbitrary language ecosystems (`node:22-alpine`, `python:3.12-slim`, custom Harbor images) requires manual image building or `apk`/`apt-get` into a `--disk`.
+### 3. Direct OCI Image Support (`--image <ref>`) — *Implemented*
+- Shipped in `src/oci.rs` + `src/main.rs`: Registry v2 pull with per-layer size/SHA-256 verification, gzip/tar unpack with whiteouts, cached private rootfs, and verified on `alpine:3.21` and `debian:bookworm-slim` in this fork.
+- **Original problem:** Booting arbitrary language ecosystems without manual image building.
 - **Idea:** Pull `linux/arm64` OCI images via Registry v2 HTTP API (reusing `ureq` + `sha2` + `flate2`), unpack layers with whiteout handling, and pack/cache an immutable `.erofs` (or ext4) rootfs under `~/.cache/unkernel-rs/images/<digest>/`.
 - **Tradeoffs:** Needs careful handling of OCI `ENTRYPOINT`/`CMD`/`ENV`/`WORKDIR` defaults, whiteout files (`.wh.*`), and cross-platform image packing without requiring root or host `mkfs.erofs` binaries.
 
-### 4. Host-to-Guest Port Forwarding (`-p [HOST_IP:]HOST_PORT:GUEST_PORT`)
-- **Problem:** `src/net.rs` currently handles outbound guest → host TCP NAT (plus `10.0.2.2 -> 127.0.0.1` when `--allow-lan` is set), but does not expose guest servers to the host.
-- **Idea:** Bind a host `TcpListener` (defaulting to `127.0.0.1`) per `-p` rule and inject inbound TCP `SYN` frames into guest `10.0.2.15:<guest_port>` through `NetStack`.
-- **Value:** Lets an agent run a local dev server, test harness, or HTTP API inside the sandbox while the user or outer tool queries it on `localhost`.
+### 4. Host-to-Guest Port Forwarding (`-p [HOST_IP:]HOST_PORT:GUEST_PORT`) — *Implemented*
+- Shipped in `src/net.rs` (`PortForward`, host listener + inbound NAT into `NetStack`) and exercised with a guest `nc` responder in this fork; the Python SDK covers an inbound HTTP test.
 
 ### 5. Forkable In-Memory Disk Snapshots & Warm VM Pool — *Tier-A Branching Implemented*
 - Tier-A forkable snapshots shipped in [`src/disk.rs`](src/disk.rs) (`DiskSnapshot`, `BlockDevice::snapshot` / `from_snapshot`) and [`src/host.rs`](src/host.rs) (`VmSnapshot`, `Vm::snapshot` / `branch_from_snapshot`, `serve` `snapshot` / `restore`) — enabling parallel counterfactual agent branches from an exact ext4 + `:cow` workspace state.
@@ -59,8 +52,8 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 - **Idea:** Implement the minimal OCI runtime spec (`create`, `start`, `state`, `kill`, `delete`) if integrating directly with `docker --runtime`, `podman`, or `containerd` becomes useful.
 - **Status:** Lower priority than native CLI / Rust library / `serve` NDJSON ergonomics.
 
-### 7. Native MCP Server (`unkernel-rs mcp`)
-- **Idea:** Expose `exec`, VMI `procs`, `:cow` `diff`/`commit`/`discard`, `snapshot`/`restore`, and `pause`/`resume` as first-class MCP tools (inspired by `agent-desktop-fleet`) so coding agents can plug in directly without custom NDJSON glue.
+### 7. Native MCP Server (`unkernel-rs mcp`) — *Implemented*
+- Shipped in `src/mcp.rs` over stdio JSON-RPC: `vm_exec`, `vm_shell`, `vm_snapshot`, `vm_branch_exec`, `vm_diff`, `vm_read_file`, `vm_commit`, `vm_discard`, `vm_ram_snapshot`, `vm_diff_ram`, `vm_inspect`, and `vm_serve_audit`; verified with initialize/tools-list/tool-call smoke and the Python pytest suite.
 
 ---
 

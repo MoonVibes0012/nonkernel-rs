@@ -16,6 +16,7 @@ pub mod monitor;
 pub mod net;
 pub mod oci;
 pub mod ram_diff;
+pub mod report;
 pub mod sandbox;
 mod snapshot;
 pub mod switch;
