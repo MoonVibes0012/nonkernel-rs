@@ -472,7 +472,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
 
-        /// Print pending created/modified/deleted file diffs for `:cow` mounts after command exit
+        /// Print pending created/modified/deleted file diffs for `:cow` mounts after
+        /// command exit, including unified text hunks for changed text files
         #[arg(long)]
         show_diff: bool,
 
@@ -999,6 +1000,9 @@ fn host_mem_mib() -> Option<u64> {
     Some(kb / 1024)
 }
 
+/// (guest_path, rel_path, host baseline bytes, staged overlay bytes).
+type CowTextSource = (String, String, Option<Vec<u8>>, Option<Vec<u8>>);
+
 #[allow(clippy::too_many_arguments)]
 fn cmd_exec(
     vm_args: CommonVmArgs,
@@ -1053,6 +1057,30 @@ fn cmd_exec(
     let sb = vm.sandbox_status().clone();
     let cow_diffs = vm.diff_all_workspaces();
     let pending_approvals = vm.pending_approvals().len();
+    // Capture baseline (host) and staged (overlay) bytes for text files before
+    // shutdown so `--show-diff` can render unified hunks after the VM powers off.
+    let cow_text_sources: Vec<CowTextSource> = if show_diff {
+        cow_diffs
+            .iter()
+            .flat_map(|d| {
+                d.created
+                    .iter()
+                    .chain(d.modified.iter())
+                    .filter(|p| !p.contains(" -> "))
+                    .filter_map(|p| {
+                        let base = vm.read_workspace_base_file(&d.guest_path, p).ok().flatten();
+                        let staged = vm.read_workspace_file(&d.guest_path, p).ok().flatten();
+                        if base.is_none() && staged.is_none() {
+                            None
+                        } else {
+                            Some((d.guest_path.clone(), p.clone(), base, staged))
+                        }
+                    })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let code = res
         .as_ref()
         .and_then(|r| r.exit_code)
@@ -1105,6 +1133,25 @@ fn cmd_exec(
         None
     };
 
+    let cow_text_diffs: Vec<serde_json::Value> = if show_diff {
+        cow_text_sources
+            .iter()
+            .filter_map(|(guest, path, base, staged)| {
+                let old = base.as_deref().unwrap_or(&[]);
+                let new = staged.as_deref().unwrap_or(&[]);
+                unkernel_rs::difflines::unified_text_diff(old, new, path, 3).map(|diff| {
+                    serde_json::json!({
+                        "guest_path": guest,
+                        "path": path,
+                        "diff": diff,
+                    })
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     if json {
         let mut payload = serde_json::json!({
             "stdout": res.as_ref().map(|r| r.stdout_lossy()),
@@ -1115,6 +1162,7 @@ fn cmd_exec(
             "timings": timings,
             "jit": jit,
             "workspace_diffs": cow_diffs,
+            "cow_text_diffs": cow_text_diffs,
             "committed": committed,
             "sandbox": {
                 "enabled": sb.enabled,
@@ -1154,6 +1202,21 @@ fn cmd_exec(
                     }
                     for p in &d.deleted {
                         let _ = writeln!(err, "  - {p}");
+                    }
+                    for (guest, path, base, staged) in &cow_text_sources {
+                        if guest != &d.guest_path {
+                            continue;
+                        }
+                        let old = base.as_deref().unwrap_or(&[]);
+                        let new = staged.as_deref().unwrap_or(&[]);
+                        if let Some(diff) =
+                            unkernel_rs::difflines::unified_text_diff(old, new, path, 3)
+                        {
+                            let _ = writeln!(err, "    diff {path}:");
+                            for line in diff.lines() {
+                                let _ = writeln!(err, "      {line}");
+                            }
+                        }
                     }
                 }
             }

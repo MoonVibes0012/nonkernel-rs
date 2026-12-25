@@ -1163,6 +1163,19 @@ fn cow_workspace_diff_discard_and_commit() {
             .as_deref(),
         Some(b"v2-cow\n".as_slice())
     );
+    // Baseline accessor ignores the staged overlay: host file still says v1, and
+    // newly staged files have no backing baseline.
+    assert_eq!(
+        vm.read_workspace_base_file("/workspace", "edit.txt")
+            .unwrap()
+            .as_deref(),
+        Some(b"v1\n".as_slice())
+    );
+    assert!(
+        vm.read_workspace_base_file("/workspace", "new.txt")
+            .unwrap()
+            .is_none()
+    );
 
     // 4. Discard resets guest view cleanly back to unmodified host state
     vm.discard_workspace("/workspace").expect("discard cow");

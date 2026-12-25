@@ -27,7 +27,11 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 
 ### 1. Copy-on-Write 9P Workspace Staging (`-m HOST:GUEST:cow`) — *Implemented*
 - Shipped in [`src/fs9p.rs`](src/fs9p.rs) and [`src/host.rs`](src/host.rs): pure-Rust in-memory `:cow` overlay with `WorkspaceDiff`, `WorkspaceSnapshot`, `read_workspace_file`, `discard_workspace`, `commit_workspace`, CLI `--show-diff` / `--commit-cow`, and `serve` NDJSON `diff` / `discard` / `commit` commands.
-- Remaining optional follow-up: unified text diff formatting and disk-backed spill for huge (>100 MiB) staged artifacts.
+- Shipped: unified text diff formatting for `--show-diff` — pure `src/difflines.rs`
+  LCS line diff (`--- a/` / `+++ b/` / `@@ hunks`, binary/oversized files skipped);
+  `exec --show-diff` prints hunks for changed text files and JSON adds
+  `cow_text_diffs`. Remaining optional follow-up: disk-backed spill for huge
+  (>100 MiB) staged artifacts.
 
 ### 2. Structured Post-Run Security Verdict / Gate Report (`--report`) — *Implemented (exec)*; `audit-pkg --json` ships the package scorecard
 - `unkernel-rs exec --report` aggregates host-side telemetry into one JSON verdict (`PASS` / `ERROR` / `SUSPICIOUS`) with isolation posture (`sandbox_enabled`, `landlock_abi`, `net_enabled`, `jit`, `data_disk`), blocked DNS/TCP decisions, sensitive `fs.op` reads, decrypted-TX and unexpected POST/PUT writes, unique comms and observed domains, pending approvals, boot/JIT stats, and `:cow` workspace diffs. Pure aggregation lives in `src/report.rs` with unit tests.

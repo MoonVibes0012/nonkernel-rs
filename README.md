@@ -211,7 +211,8 @@ unkernel-rs exec --cpus 4 --mem 512 -- nproc
 # Air-gapped, Landlock-sandboxed Linux command
 unkernel-rs exec --sandbox -- uname -a
 
-# Stage edits in Copy-on-Write (:cow) mode and print diff without mutating host files
+# Stage edits in Copy-on-Write (:cow) mode and print the path diff plus unified
+# text hunks for changed/new text files, without mutating host files
 unkernel-rs exec --sandbox -m ./work:/workspace:cow --show-diff \
   -- sh -c 'echo staged > /workspace/new.txt'
 

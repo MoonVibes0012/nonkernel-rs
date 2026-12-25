@@ -3992,6 +3992,16 @@ impl Vm {
         self.p9.read_workspace_file(guest_path, rel_path)
     }
 
+    /// Read the host baseline bytes of `rel_path` inside a `:cow` mount, ignoring
+    /// the staged overlay; used to build unified before/after text diffs.
+    pub fn read_workspace_base_file(
+        &self,
+        guest_path: &str,
+        rel_path: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        self.p9.read_workspace_base_file(guest_path, rel_path)
+    }
+
     /// Commit staged `:cow` changes for `guest_path` back to the real host directory and return
     /// the diff that was applied.
     pub fn commit_workspace(&self, guest_path: &str) -> Result<WorkspaceDiff> {

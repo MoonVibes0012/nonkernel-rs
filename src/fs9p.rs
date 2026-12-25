@@ -1851,6 +1851,30 @@ impl P9Server {
             .map_err(|e| format_err!("read workspace file {rel_path:?}: errno {e}"))
     }
 
+    /// Read only the host-side baseline bytes of `rel_path`, ignoring any staged
+    /// `:cow` overlay entry. Returns `Ok(None)` when the backing file does not
+    /// exist (e.g. a newly created file) or is not a regular file.
+    pub fn read_workspace_base_file(
+        &self,
+        guest_path: &str,
+        rel_path: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let (exp, _cow) = self.find_cow_export(guest_path)?;
+        let rel = rel_from_key(rel_path);
+        match export_entry(&exp.root, &rel).and_then(|path| open_backing_file(&path)) {
+            Ok((file, meta)) if meta.is_file() => {
+                let mut data = Vec::new();
+                file.take(WORKSPACE_DATA_LIMIT as u64)
+                    .read_to_end(&mut data)
+                    .map_err(|e| format_err!("read backing file {rel_path:?}: {e}"))?;
+                Ok(Some(data))
+            }
+            Err(ENOENT) => Ok(None),
+            Ok(_) => Ok(None),
+            Err(errno) => Err(format_err!("open backing file {rel_path:?}: errno {errno}")),
+        }
+    }
+
     pub fn commit_workspace(&self, guest_path: &str) -> Result<WorkspaceDiff> {
         let (exp, cow) = self.find_cow_export(guest_path)?;
         cow.lock().unwrap().commit(&exp.root, &exp.guest_path)

@@ -3,6 +3,7 @@
 //! Node.js, zero V8, zero JSPI, and zero `/dev/kvm`.
 
 pub mod cache;
+pub mod difflines;
 pub mod disk;
 pub mod fs9p;
 pub mod host;
