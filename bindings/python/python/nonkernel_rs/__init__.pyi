@@ -229,7 +229,7 @@ class Vm:
         user: Optional[str] = None,
         env: Optional[dict[str, str]] = None,
         stdin: Optional[bytes] = None,
-        timeout_ms: Optional[int] = 30_000,
+        timeout_ms: Optional[int] = 30_000,  # 0 disables the command timeout
     ) -> ExecResult: ...
     def shell(
         self,
@@ -239,7 +239,7 @@ class Vm:
         user: Optional[str] = None,
         env: Optional[dict[str, str]] = None,
         stdin: Optional[bytes] = None,
-        timeout_ms: Optional[int] = 30_000,
+        timeout_ms: Optional[int] = 30_000,  # 0 disables the command timeout
     ) -> ExecResult: ...
     def mount(self, host_path: str, guest_path: str, *, read_only: bool = False) -> None: ...
     def mount_cow(self, host_path: str, guest_path: str) -> None: ...

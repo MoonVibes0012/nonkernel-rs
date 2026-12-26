@@ -70,7 +70,11 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result
 }
 
 fn clamp_timeout_ms(ms: u64) -> u64 {
-    ms.clamp(1, MAX_MCP_TIMEOUT_MS)
+    ms.min(MAX_MCP_TIMEOUT_MS)
+}
+
+fn timeout_ms_option(ms: u64) -> Option<u64> {
+    (ms > 0).then(|| clamp_timeout_ms(ms))
 }
 
 struct SnapshotStore {
@@ -317,7 +321,7 @@ fn tool_definitions() -> Value {
                     "cwd": { "type": "string", "description": "Optional working directory inside the guest" },
                     "user": { "type": "string", "description": "Optional guest user (e.g. 'root')" },
                     "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional environment variables" },
-                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000)" }
+                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000; 0 disables the command timeout)" }
                 },
                 "required": ["command"]
             }
@@ -367,7 +371,7 @@ fn tool_definitions() -> Value {
                     "command": { "type": "string", "description": "Shell command to test inside the forked branch VM" },
                     "cwd": { "type": "string", "description": "Optional working directory inside the branch guest" },
                     "user": { "type": "string", "description": "Optional guest user (e.g. 'root')" },
-                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000)" }
+                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000; 0 disables the command timeout)" }
                 },
                 "required": ["snapshot", "command"]
             }
@@ -466,7 +470,7 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
             if let Some(t) = args.get("timeout_ms").and_then(|v| v.as_u64()) {
-                opts.timeout_ms = Some(clamp_timeout_ms(t));
+                opts.timeout_ms = timeout_ms_option(t);
             }
             if let Some(env_obj) = args.get("env").and_then(|v| v.as_object()) {
                 let mut env = BTreeMap::new();
@@ -579,7 +583,7 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
             if let Some(t) = args.get("timeout_ms").and_then(|v| v.as_u64()) {
-                opts.timeout_ms = Some(clamp_timeout_ms(t));
+                opts.timeout_ms = timeout_ms_option(t);
             }
             let branch = snap.boot_with_runtime_policy(&state.base_cfg, &state.store.path)?;
             let res = branch.exec(&opts)?;
@@ -1000,9 +1004,12 @@ mod tests {
 
     #[test]
     fn timeout_ms_is_clamped_within_bounds() {
-        assert_eq!(clamp_timeout_ms(0), 1);
+        assert_eq!(clamp_timeout_ms(0), 0);
         assert_eq!(clamp_timeout_ms(30_000), 30_000);
         assert_eq!(clamp_timeout_ms(u64::MAX), MAX_MCP_TIMEOUT_MS);
+        assert_eq!(timeout_ms_option(0), None);
+        assert_eq!(timeout_ms_option(30_000), Some(30_000));
+        assert_eq!(timeout_ms_option(u64::MAX), Some(MAX_MCP_TIMEOUT_MS));
     }
 
     #[test]
