@@ -9,29 +9,29 @@ show what runs here and what was removed because it could not run here.
 
 | Path | Why it works here |
 |---|---|
-| `unkernel-rs exec --offline -- uname -a` | Boots cached Wasm Linux guest on the CPU interpreter/JIT |
+| `nonkernel-rs exec --offline -- uname -a` | Boots cached Wasm Linux guest on the CPU interpreter/JIT |
 | `shell`, `serve`, `mcp`, `wrap-mcp` | stdio/NDJSON agent workloads, no GUI |
 | `audit-pkg` | Detonates npm/pip/apk commands inside the disposable guest |
 | `bench`, `images`, `doctor` | Local reporting; `doctor --json` for automation |
 | `lab`, `replay`, ram snapshots | In-process network lab and offline RAM forensics |
-| Alpine / Debian distro images | Headless rootfs under `~/.cache/unkernel-rs/` |
+| Alpine / Debian distro images | Headless rootfs under `~/.cache/nonkernel-rs/` |
 | OCI `--image alpine:3.21` | HTTPS pull without Docker; needs registry reachability |
 | Python SDK (`bindings/python`) | Headless VM object API over stdio/VSOCK; no GUI; local `maturin` wheel build + 14 pytest cases green |
 
 Fetch behind a TLS-intercepting proxy whose CA is absent from `webpki-roots`:
 
 ```bash
-UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
+NONKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
 ```
 
 The insecure flag relaxes certificate-hostname verification only; downloaded
 artifacts are still rejected unless their SHA-256 matches the pinned constants.
 
-The default cache on this host resolves to `/runtime/cache/user/unkernel-rs`
+The default cache on this host resolves to `/runtime/cache/user/nonkernel-rs`
 (see `doctor --json`). That directory can be reaped between sessions, so after
 a wipe an offline boot fails with a clear `unkernel.wasm not cached` message;
 re-run `fetch` (with the insecure-TLS flag behind a proxy) before using
-`--offline`. Point `UNKERNEL_RS_CACHE_DIR` at a durable directory to keep the
+`--offline`. Point `NONKERNEL_RS_CACHE_DIR` at a durable directory to keep the
 kernel/rootfs across restarts.
 
 ## Local verification on this headless x86_64 VM
@@ -42,25 +42,25 @@ The reproducible gate is:
 scripts/verify-sandbox.sh --proxy --fetch --smoke
 ```
 
-`--proxy` sets `UNKERNEL_RS_TLS_INSECURE=1` for the TLS-intercepting sandbox
+`--proxy` sets `NONKERNEL_RS_TLS_INSECURE=1` for the TLS-intercepting sandbox
 network; `--fetch` downloads pinned artifacts; `--smoke` boots the cached
 guest. Artifact SHA-256 and OCI digest verification remain enforced.
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`,
   and `cargo check --locked --all-targets` green on this VM
   (Rust 1.100.1, x86_64, 2 vCPU, 4 GiB RAM).
-- `UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2`:
+- `NONKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2`:
   147 library unit tests + 6 binary unit tests + 1 custom-network integration
   test + 44 VM integration tests + 1 virtual-switch integration test,
   0 failed (SMP JIT, OCI Alpine import,
   mitm/sinkhole TLS, VMI, RAM snapshots, `serve` sandbox handshake).
-- Without `UNKERNEL_RS_TLS_INSECURE=1`, the only live-network failure observed
+- Without `NONKERNEL_RS_TLS_INSECURE=1`, the only live-network failure observed
   was `oci_image_import_runs_alpine_without_docker`: the Docker Hub TLS
   handshake failed with `UnknownIssuer` because this sandbox terminates TLS.
   The test passes when the same proxy override used by `fetch` is set. The
   override only relaxes certificate-hostname verification; artifact SHA-256
   pins and OCI layer digest verification remain enforced.
-- Fetch behind the TLS-intercepting proxy: `UNKERNEL_RS_TLS_INSECURE=1 cargo run
+- Fetch behind the TLS-intercepting proxy: `NONKERNEL_RS_TLS_INSECURE=1 cargo run
   --release -- fetch`; every downloaded artifact is still rejected unless its
   pinned SHA-256 matches. Without this flag the proxy CA is not trusted by
   rustls/webpki-roots and the download fails at TLS setup.
@@ -110,7 +110,7 @@ guest. Artifact SHA-256 and OCI digest verification remain enforced.
 | `--secret NAME=HOST_ENV@host` | Guest receives a random `UK_SECRET_NAME_<16hex>` placeholder; the host value is injected only on allowed-host HTTPS flows |
 | `--vmi-tls --tls-keylog --audit` | `net.tls_decrypted` audit event emitted; real key-log material and MITM TLS paths are covered by the Rust TLS integration tests (offline sinkhole answers plain HTTP) |
 | `cargo build --release --examples` | Remaining example `python_warm_snapshot` builds as a release binary |
-| `UNKERNEL_RS_CACHE_DIR=/tmp/...` | Fresh fetch populates the override directory; `doctor --json` reports it and a subsequent `--offline` boot succeeds |
+| `NONKERNEL_RS_CACHE_DIR=/tmp/...` | Fresh fetch populates the override directory; `doctor --json` reports it and a subsequent `--offline` boot succeeds |
 
 The optional `--distro debian` rootfs (`debian.erofs`, ~75 MiB) was pulled
 through the same TLS-insecure proxy fallback and SHA-256 pin check, then booted

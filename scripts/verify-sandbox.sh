@@ -38,7 +38,7 @@ for arg in "$@"; do
 done
 
 if (( proxy )); then
-  export UNKERNEL_RS_TLS_INSECURE=1
+  export NONKERNEL_RS_TLS_INSECURE=1
 fi
 
 if (( fetch )); then

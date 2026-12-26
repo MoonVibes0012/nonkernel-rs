@@ -11,9 +11,9 @@
 //! The unchanged PID means library fork detection may skip reseeding. This example
 //! uses a deterministic workload and does not use those generators.
 
+use nonkernel_rs::{ExecOptions, NetConfig, RestoreOptions, Vm, VmConfig, VmPool};
 use std::io::{BufRead, BufReader, Write};
 use std::time::{Duration, Instant};
-use unkernel_rs::{ExecOptions, NetConfig, RestoreOptions, Vm, VmConfig, VmPool};
 
 const PORT: u32 = 2026;
 const WORKER: &str = r#"

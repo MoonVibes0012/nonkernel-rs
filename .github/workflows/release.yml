@@ -47,9 +47,9 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          STAGE="unkernel-rs-${TAG}-${TARGET}"
+          STAGE="nonkernel-rs-${TAG}-${TARGET}"
           mkdir -p "${STAGE}"
-          cp "target/${TARGET}/release/unkernel-rs" "${STAGE}/"
+          cp "target/${TARGET}/release/nonkernel-rs" "${STAGE}/"
           cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "${STAGE}/"
           awk -v tag="## [${TAG}]" '
             index($0, tag) == 1 { found = 1; next }
@@ -69,8 +69,8 @@ jobs:
         with:
           name: release-${{ matrix.target }}
           path: |
-            unkernel-rs-*.tar.gz
-            unkernel-rs-*.sha256
+            nonkernel-rs-*.tar.gz
+            nonkernel-rs-*.sha256
 
   publish:
     permissions:

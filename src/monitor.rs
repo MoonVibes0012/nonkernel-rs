@@ -794,7 +794,7 @@ pub fn terminal_approval_callback() -> ApprovalCallback {
     Arc::new(move |req: &ApprovalRequest| {
         let Some(tty) = &tty_handles else {
             eprintln!(
-                "[unkernel-rs] approval #{} ({:?} {}): no interactive console available -> DENY",
+                "[nonkernel-rs] approval #{} ({:?} {}): no interactive console available -> DENY",
                 req.approval_id, req.kind, req.target
             );
             return ApprovalDecision::DenyOnce;

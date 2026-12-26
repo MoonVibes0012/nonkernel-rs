@@ -49,7 +49,7 @@ impl Registry {
             bail!("invalid registry authority");
         }
         let origin = Url::parse(&format!("https://{authority}/"))?;
-        let token_realm = std::env::var("UNKERNEL_RS_OCI_TOKEN_REALM")
+        let token_realm = std::env::var("NONKERNEL_RS_OCI_TOKEN_REALM")
             .ok()
             .as_deref()
             .and_then(|v| v.split_once('='))
@@ -58,7 +58,7 @@ impl Registry {
             .transpose()?;
         // Check the addresses that the socket actually connects to, including CDN
         // redirects. Checking the hostname before a second DNS lookup would race.
-        let private = std::env::var("UNKERNEL_RS_OCI_PRIVATE_REGISTRY")
+        let private = std::env::var("NONKERNEL_RS_OCI_PRIVATE_REGISTRY")
             .ok()
             .filter(|value| value == authority)
             .map(|_| {

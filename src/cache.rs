@@ -59,11 +59,11 @@ fn http_agent() -> ureq::Agent {
         .timeout_read(HTTP_READ_TIMEOUT)
         .timeout_write(HTTP_WRITE_TIMEOUT)
         .https_only(true)
-        .user_agent("unkernel-rs/0.11")
+        .user_agent("nonkernel-rs/0.11")
         .build()
 }
 
-/// Sandbox opt-in (`UNKERNEL_RS_TLS_INSECURE=1`): terima TLS-terminating proxy
+/// Sandbox opt-in (`NONKERNEL_RS_TLS_INSECURE=1`): terima TLS-terminating proxy
 /// yang CA-nya tidak ada di webpki roots (mis. CA MITM internal di CI/sandbox).
 /// Verifikasi nama host dimatikan, tetapi setiap artefak tetap wajib cocok
 /// dengan SHA-256 terpinned di konstanta repo, sehingga isi tidak bisa diubah.
@@ -135,10 +135,10 @@ fn insecure_tls_agent() -> Result<ureq::Agent> {
     if let Some(tls_config) = insecure_tls_config()? {
         builder = builder.tls_config(tls_config);
     }
-    Ok(builder.user_agent("unkernel-rs/0.11").build())
+    Ok(builder.user_agent("nonkernel-rs/0.11").build())
 }
 
-/// Parser murni untuk `UNKERNEL_RS_TLS_INSECURE`; diuji tanpa mengubah env proses.
+/// Parser murni untuk `NONKERNEL_RS_TLS_INSECURE`; diuji tanpa mengubah env proses.
 pub(crate) fn tls_flag_enabled(raw: &str) -> bool {
     matches!(
         raw.trim().to_ascii_lowercase().as_str(),
@@ -146,9 +146,9 @@ pub(crate) fn tls_flag_enabled(raw: &str) -> bool {
     )
 }
 
-/// `true` bila `UNKERNEL_RS_TLS_INSECURE` di-set ke 1/true/yes/on.
+/// `true` bila `NONKERNEL_RS_TLS_INSECURE` di-set ke 1/true/yes/on.
 pub fn tls_insecure_enabled() -> bool {
-    tls_flag_enabled(&std::env::var("UNKERNEL_RS_TLS_INSECURE").unwrap_or_default())
+    tls_flag_enabled(&std::env::var("NONKERNEL_RS_TLS_INSECURE").unwrap_or_default())
 }
 
 fn http_agent_for_url(raw: &str) -> Result<ureq::Agent> {
@@ -163,7 +163,7 @@ fn http_agent_for_url(raw: &str) -> Result<ureq::Agent> {
             .timeout_connect(HTTP_CONNECT_TIMEOUT)
             .timeout_read(HTTP_READ_TIMEOUT)
             .timeout_write(HTTP_WRITE_TIMEOUT)
-            .user_agent("unkernel-rs/0.11")
+            .user_agent("nonkernel-rs/0.11")
             .build()),
         scheme => bail!("refusing non-HTTPS remote URL scheme {scheme:?} ({raw})"),
     }
@@ -175,21 +175,23 @@ fn parse_artifact_base_url(raw: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let parsed = url::Url::parse(trimmed)
-        .with_context(|| format!("invalid UNKERNEL_RS_ARTIFACT_BASE_URL {trimmed:?}"))?;
+        .with_context(|| format!("invalid NONKERNEL_RS_ARTIFACT_BASE_URL {trimmed:?}"))?;
     match parsed.scheme() {
         "https" => Ok(Some(trimmed.trim_end_matches('/').to_string())),
         "http" if is_loopback_host(&parsed) => Ok(Some(trimmed.trim_end_matches('/').to_string())),
         "http" => {
-            bail!("UNKERNEL_RS_ARTIFACT_BASE_URL only permits http:// for loopback mirrors")
+            bail!("NONKERNEL_RS_ARTIFACT_BASE_URL only permits http:// for loopback mirrors")
         }
         scheme => {
-            bail!("UNKERNEL_RS_ARTIFACT_BASE_URL must use https (or loopback http), got {scheme:?}")
+            bail!(
+                "NONKERNEL_RS_ARTIFACT_BASE_URL must use https (or loopback http), got {scheme:?}"
+            )
         }
     }
 }
 
 fn artifact_base_url() -> Result<Option<String>> {
-    match std::env::var("UNKERNEL_RS_ARTIFACT_BASE_URL") {
+    match std::env::var("NONKERNEL_RS_ARTIFACT_BASE_URL") {
         Ok(raw) => parse_artifact_base_url(&raw),
         Err(_) => Ok(None),
     }
@@ -233,10 +235,10 @@ fn bundle_pin(version: &str) -> Result<String> {
     if version == DEFAULT_UNKERNEL_VERSION {
         return Ok(DEFAULT_BUNDLE_SHA256.into());
     }
-    let pin = std::env::var("UNKERNEL_RS_BUNDLE_SHA256").unwrap_or_default();
+    let pin = std::env::var("NONKERNEL_RS_BUNDLE_SHA256").unwrap_or_default();
     if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!(
-            "set UNKERNEL_RS_BUNDLE_SHA256 to a trusted SHA-256 for version {version}, or supply a verified local --bundle"
+            "set NONKERNEL_RS_BUNDLE_SHA256 to a trusted SHA-256 for version {version}, or supply a verified local --bundle"
         );
     }
     Ok(pin.to_ascii_lowercase())
@@ -287,9 +289,9 @@ pub struct ResolvedArtifacts {
     pub cwasm_path: PathBuf,
 }
 
-/// Default cache root (`$UNKERNEL_RS_CACHE_DIR` -> `$XDG_CACHE_HOME/unkernel-rs` -> `~/.cache/unkernel-rs` -> `%LOCALAPPDATA%\unkernel-rs\cache`).
+/// Default cache root (`$NONKERNEL_RS_CACHE_DIR` -> `$XDG_CACHE_HOME/nonkernel-rs` -> `~/.cache/nonkernel-rs` -> `%LOCALAPPDATA%\nonkernel-rs\cache`).
 pub fn default_cache_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("UNKERNEL_RS_CACHE_DIR")
+    if let Ok(dir) = std::env::var("NONKERNEL_RS_CACHE_DIR")
         && !dir.is_empty()
     {
         return PathBuf::from(dir);
@@ -297,26 +299,26 @@ pub fn default_cache_dir() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
         && Path::new(&xdg).is_absolute()
     {
-        return PathBuf::from(xdg).join("unkernel-rs");
+        return PathBuf::from(xdg).join("nonkernel-rs");
     }
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
-        return PathBuf::from(home).join(".cache").join("unkernel-rs");
+        return PathBuf::from(home).join(".cache").join("nonkernel-rs");
     }
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA")
         && !local_app_data.is_empty()
     {
         return PathBuf::from(local_app_data)
-            .join("unkernel-rs")
+            .join("nonkernel-rs")
             .join("cache");
     }
     if let Ok(profile) = std::env::var("USERPROFILE")
         && !profile.is_empty()
     {
-        return PathBuf::from(profile).join(".cache").join("unkernel-rs");
+        return PathBuf::from(profile).join(".cache").join("nonkernel-rs");
     }
-    std::env::temp_dir().join("unkernel-rs-cache")
+    std::env::temp_dir().join("nonkernel-rs-cache")
 }
 
 fn upstream_unkernel_cache_root() -> Option<PathBuf> {
@@ -543,7 +545,7 @@ fn resolve_bundle(
 
     if offline {
         bail!(
-            "unkernel.wasm not cached at {} and --offline is set (pass --bundle PATH or run `unkernel-rs fetch`)",
+            "unkernel.wasm not cached at {} and --offline is set (pass --bundle PATH or run `nonkernel-rs fetch`)",
             cached.display()
         );
     }
@@ -559,10 +561,10 @@ fn distro_pin(version: &str, name: &str) -> Result<String> {
         (DEFAULT_UNKERNEL_VERSION, "alpine") => Ok(DEFAULT_ALPINE_SHA256.into()),
         (DEFAULT_UNKERNEL_VERSION, "debian") => Ok(DEFAULT_DEBIAN_SHA256.into()),
         _ => {
-            let pin = std::env::var("UNKERNEL_RS_DISTRO_SHA256").unwrap_or_default();
+            let pin = std::env::var("NONKERNEL_RS_DISTRO_SHA256").unwrap_or_default();
             if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
                 bail!(
-                    "set UNKERNEL_RS_DISTRO_SHA256 to an independently trusted digest for {name} {version}, or supply --distro-file"
+                    "set NONKERNEL_RS_DISTRO_SHA256 to an independently trusted digest for {name} {version}, or supply --distro-file"
                 );
             }
             Ok(pin.to_ascii_lowercase())
@@ -682,7 +684,7 @@ pub fn resolve_distro_path(
 
     if offline {
         bail!(
-            "no verified cached image for {name:?} in {} (run `unkernel-rs fetch` or pass --distro-file PATH)",
+            "no verified cached image for {name:?} in {} (run `nonkernel-rs fetch` or pass --distro-file PATH)",
             ver_dir.display()
         );
     }

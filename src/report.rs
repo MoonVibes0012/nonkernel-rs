@@ -1,4 +1,4 @@
-//! Structured end-of-run verdict for `unkernel-rs exec --report`.
+//! Structured end-of-run verdict for `nonkernel-rs exec --report`.
 //!
 //! Aggregates host-side audit telemetry, sandbox posture, boot timings, JIT
 //! stats, and `:cow` workspace diffs into one machine-readable JSON object. The

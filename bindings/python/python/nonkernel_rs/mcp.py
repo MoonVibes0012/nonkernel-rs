@@ -1,14 +1,14 @@
-"""CLI entry point (`unkernel-mcp` / `python -m unkernel_rs.mcp`) for the stdio MCP server."""
+"""CLI entry point (`nonkernel-mcp` / `python -m nonkernel_rs.mcp`) for the stdio MCP server."""
 
 import argparse
 from typing import Optional, Sequence
 
-from unkernel_rs._native import run_mcp_stdio
+from nonkernel_rs._native import run_mcp_stdio
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="unkernel-mcp",
+        prog="nonkernel-mcp",
         description="Model Context Protocol (MCP) stdio server backed by a sandboxed Linux 7.x Wasm micro-VM",
     )
     parser.add_argument("--mem", type=int, default=128, help="Guest RAM in MiB (default: 128)")

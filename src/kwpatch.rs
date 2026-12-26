@@ -850,7 +850,7 @@ pub fn ensure_mutable_globals_exported(wasm: &[u8]) -> Result<Vec<u8>> {
             write_uleb(&mut new_payload, old_count + missing.len() as u64);
             new_payload.extend_from_slice(old_entries);
             for idx in &missing {
-                let name = format!("__unkernel_rs_mg_{idx}");
+                let name = format!("__nonkernel_rs_mg_{idx}");
                 write_uleb(&mut new_payload, name.len() as u64);
                 new_payload.extend_from_slice(name.as_bytes());
                 new_payload.push(0x03);

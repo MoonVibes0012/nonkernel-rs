@@ -3,7 +3,7 @@ requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "unkernel-rs"
+name = "nonkernel-rs"
 version = "0.15.0"
 description = "Embeddable Linux 7.x micro-VM sandbox on WebAssembly (Wasmtime) — zero Docker, zero KVM, zero root, with CoW branching, Freeze-on-Ask, and Level-3 VMI TLS inspection"
 readme = "README.md"
@@ -28,19 +28,19 @@ classifiers = [
 ]
 
 [project.scripts]
-unkernel-mcp = "unkernel_rs.mcp:main"
+nonkernel-mcp = "nonkernel_rs.mcp:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<9"]
 
 [project.urls]
-Homepage = "https://github.com/MoonVibes0012/unkernel-rs"
-Repository = "https://github.com/MoonVibes0012/unkernel-rs"
-Issues = "https://github.com/MoonVibes0012/unkernel-rs/issues"
+Homepage = "https://github.com/MoonVibes0012/nonkernel-rs"
+Repository = "https://github.com/MoonVibes0012/nonkernel-rs"
+Issues = "https://github.com/MoonVibes0012/nonkernel-rs/issues"
 
 [tool.maturin]
 python-source = "python"
-module-name = "unkernel_rs._native"
+module-name = "nonkernel_rs._native"
 manifest-path = "Cargo.toml"
 bindings = "pyo3"
 strip = true

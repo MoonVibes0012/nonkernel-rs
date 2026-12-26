@@ -1,29 +1,29 @@
-# `unkernel-rs` for Python
+# `nonkernel-rs` for Python
 
 Embeddable **Linux 7.x micro-VM sandbox** running inside WebAssembly (`wasmtime`) — **zero Docker, zero KVM, zero root, zero Node.js**.
 
-Powered by [`unkernel-rs`](https://github.com/MoonVibes0012/unkernel-rs) and [`pithings/unkernel`](https://github.com/pithings/unkernel).
+Powered by [`nonkernel-rs`](https://github.com/MoonVibes0012/nonkernel-rs) and [`pithings/unkernel`](https://github.com/pithings/unkernel).
 
 ## Install
 
 ```bash
-pip install unkernel-rs
+pip install nonkernel-rs
 ```
 
-> The wheel provides the Python SDK (`import unkernel_rs`) and the `unkernel-mcp` stdio entry.
-> The standalone `unkernel-rs` CLI (`exec`, `shell`, `serve`, `bench`, `doctor`) is built and
-> installed from Rust with `cargo install unkernel-rs`; it is not duplicated in the PyPI wheel.
+> The wheel provides the Python SDK (`import nonkernel_rs`) and the `nonkernel-mcp` stdio entry.
+> The standalone `nonkernel-rs` CLI (`exec`, `shell`, `serve`, `bench`, `doctor`) is built and
+> installed from Rust with `cargo install nonkernel-rs`; it is not duplicated in the PyPI wheel.
 
-On first boot, `unkernel-rs` downloads and SHA-256-verifies the pinned `unkernel.wasm` + `alpine.erofs` (~26 MB) into your local cache and AOT-compiles a `.cwasm` image for ~1s warm boots.
+On first boot, `nonkernel-rs` downloads and SHA-256-verifies the pinned `unkernel.wasm` + `alpine.erofs` (~26 MB) into your local cache and AOT-compiles a `.cwasm` image for ~1s warm boots.
 
 ## Quickstart
 
 ### 1. Disposable Air-Gapped Linux VM
 
 ```python
-import unkernel_rs
+import nonkernel_rs
 
-with unkernel_rs.Vm() as vm:
+with nonkernel_rs.Vm() as vm:
     res = vm.exec(["uname", "-a"])
     print(res.stdout_text)
     print(vm.active_processes())  # Level-3 SharedMemory VMI
@@ -34,21 +34,21 @@ with unkernel_rs.Vm() as vm:
 Forward any host TCP port into the guest with `port_forwards=["127.0.0.1:2222:22"]` — preview web servers (`http://localhost:8000`) or SSH straight into the Wasm Linux VM with real OpenSSH:
 
 ```python
-import unkernel_rs
+import nonkernel_rs
 
-with unkernel_rs.Vm(net=True, port_forwards=["127.0.0.1:2222:22"]) as vm:
+with nonkernel_rs.Vm(net=True, port_forwards=["127.0.0.1:2222:22"]) as vm:
     vm.shell("apk add --no-cache dropbear && mkdir -p /etc/dropbear && dropbear -R -p 22", user="root")
     input("SSH ready on 127.0.0.1:2222 — press Enter to stop...")
 ```
 
-- **SSH example:** [`examples/ssh_into_vm.py`](https://github.com/MoonVibes0012/unkernel-rs/blob/main/bindings/python/examples/ssh_into_vm.py) (automatic ED25519 key setup, ~345 ms SSH round-trip, ~33 ms HTTP round-trip).
+- **SSH example:** [`examples/ssh_into_vm.py`](https://github.com/MoonVibes0012/nonkernel-rs/blob/main/bindings/python/examples/ssh_into_vm.py) (automatic ED25519 key setup, ~345 ms SSH round-trip, ~33 ms HTTP round-trip).
 
 ### 3. Copy-on-Write Workspace, Counterfactual Branching & Portable `.uksnap` Files
 
 ```python
-import unkernel_rs
+import nonkernel_rs
 
-with unkernel_rs.Vm(mounts=["./repo:/work:cow"]) as vm:
+with nonkernel_rs.Vm(mounts=["./repo:/work:cow"]) as vm:
     vm.shell("echo base > /work/state.txt")
     snap = vm.snapshot()
     snap.save("checkpoint.uksnap")  # portable gzip snapshot for later sessions!
@@ -61,7 +61,7 @@ with unkernel_rs.Vm(mounts=["./repo:/work:cow"]) as vm:
         branch_a.commit_workspace("/work")  # commit winner, discard loser
 
 # Choose the local directory that will back the saved guest workspace.
-reloaded = unkernel_rs.VmSnapshot.load("checkpoint.uksnap", mounts=["./repo:/work:cow"])
+reloaded = nonkernel_rs.VmSnapshot.load("checkpoint.uksnap", mounts=["./repo:/work:cow"])
 with reloaded.branch() as vm:
     print(vm.shell("cat /work/state.txt").stdout_text)
 ```
@@ -69,10 +69,10 @@ with reloaded.branch() as vm:
 ### 4. Zero-MITM Level-3 VMI TLS Inspection & Audit Stream
 
 ```python
-import unkernel_rs
+import nonkernel_rs
 
 events = []
-with unkernel_rs.Vm(
+with nonkernel_rs.Vm(
     net=True,
     allow_hosts=["example.com"],
     vmi_tls=True,
@@ -89,13 +89,13 @@ for ev in events:
 ### 5. Freeze-on-Ask Policy Callback
 
 ```python
-import unkernel_rs
+import nonkernel_rs
 
 def approve(req: dict) -> str:
     # Entire guest kernel + monotonic clock are frozen while this runs!
     return "allow_once" if "example.com" in req["target"] else "deny_once"
 
-with unkernel_rs.Vm(
+with nonkernel_rs.Vm(
     net=True,
     allow_hosts=["example.com"],
     ask_net=True,
@@ -108,10 +108,10 @@ with unkernel_rs.Vm(
 ### 6. Zero-Daemon OCI / Docker Images, Native 200-OK Sinkhole & Sub-ms `VmPool`
 
 ```python
-import unkernel_rs
+import nonkernel_rs
 
 # Pull & run any Docker/OCI image without a Docker daemon (cached locally, mounted :cow)
-with unkernel_rs.Vm(image="alpine:3.21") as base:
+with nonkernel_rs.Vm(image="alpine:3.21") as base:
     print(base.shell("cat /etc/os-release").stdout_text)
     snap = base.snapshot()
 
@@ -125,22 +125,22 @@ with snap.warm_pool(size=2, sinkhole=True, time_warp=True, on_audit=events.appen
 print([e for e in events if e["event"] == "net.tls_decrypted"])
 ```
 
-### 7. Built-In MCP Server (`unkernel-mcp`)
+### 7. Built-In MCP Server (`nonkernel-mcp`)
 
-Installing `unkernel-rs` also installs the `unkernel-mcp` stdio JSON-RPC 2.0 server for Claude Desktop, Claude Code, Cursor, Antigravity, and OpenCode — exposing `vm_exec`, `vm_snapshot`, `vm_branch_exec`, `vm_diff`, `vm_read_file`, `vm_commit`, `vm_discard`, and `vm_inspect`:
+Installing `nonkernel-rs` also installs the `nonkernel-mcp` stdio JSON-RPC 2.0 server for Claude Desktop, Claude Code, Cursor, Antigravity, and OpenCode — exposing `vm_exec`, `vm_snapshot`, `vm_branch_exec`, `vm_diff`, `vm_read_file`, `vm_commit`, `vm_discard`, and `vm_inspect`:
 
 ```json
 {
   "mcpServers": {
     "unkernel": {
       "command": "uvx",
-      "args": ["--from", "unkernel-rs", "unkernel-mcp", "--mount", ".:/work:cow"]
+      "args": ["--from", "nonkernel-rs", "nonkernel-mcp", "--mount", ".:/work:cow"]
     }
   }
 }
 ```
 
-Set `--snapshot-dir PATH` on `unkernel-mcp` to choose the directory for portable MCP snapshots. The save and load tools accept a filename such as `checkpoint.uksnap`, and saving requires a new filename. By default these files live in the artifact cache's `snapshots` directory.
+Set `--snapshot-dir PATH` on `nonkernel-mcp` to choose the directory for portable MCP snapshots. The save and load tools accept a filename such as `checkpoint.uksnap`, and saving requires a new filename. By default these files live in the artifact cache's `snapshots` directory.
 
 ## License
 

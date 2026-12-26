@@ -1,6 +1,6 @@
 # Future Ideas & Design Notes (`v0.3.0+`)
 
-Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootless, observable sandbox for AI coding agents (`nono-agent`, MCP/NDJSON controllers) and supply-chain malware analysis (e.g. Shai-Hulud style credential harvesters).
+Captured proposals and inspiration for evolving `nonkernel-rs` as a fast, rootless, observable sandbox for AI coding agents (`nono-agent`, MCP/NDJSON controllers) and supply-chain malware analysis (e.g. Shai-Hulud style credential harvesters).
 
 > **Note:** Items in this file are proposals/ideas for future milestones, not committed scope or shipped features.
 
@@ -11,14 +11,14 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 ### `tabc` / `tocker` — Browser Tabs as an OCI Container Runtime
 - Reference: https://fzakaria.com/2026/11/25/browser-tabs-as-a-container-runtime
 - Uses the same underlying `unkernel` Linux-in-Wasm kernel, hosted inside headless or visible Chromium tabs (`docker run --runtime tabc alpine`, `tocker compose up`).
-- **Comparison vs. `unkernel-rs`:** Chromium adds ~540 MiB RAM and ~870 ms cold start per container vs. `unkernel-rs`'s ~73 MiB RAM and ~260 ms cold boot on `wasmtime` + Linux Landlock.
+- **Comparison vs. `nonkernel-rs`:** Chromium adds ~540 MiB RAM and ~870 ms cold start per container vs. `nonkernel-rs`'s ~73 MiB RAM and ~260 ms cold boot on `wasmtime` + Linux Landlock.
 - **High-value ideas to borrow:** Arbitrary OCI image pulling (`--image`), host-to-guest port forwarding (`-p`), and potentially an OCI runtime shim.
 
 ### Drums — Shared-State Computer Gyms & Checkpointing
 - Reference: https://drums.run/
 - Runs parallel Ubuntu desktops for RL / computer-use agents with patched CRIU checkpointing (including nested namespaces), fast episode restore/forking, and per-episode integrity gate reports.
-- **Comparison vs. `unkernel-rs`:** Drums targets full GUI desktops at native CPU speed; `unkernel-rs` targets headless, ultra-lightweight (~73 MiB), zero-KVM, untamperable sandboxes.
-- **Honest architectural boundary:** Because `unkernel-rs` avoids JSPI by running each guest `kthread` on a native Rust OS thread (`src/host.rs`), mid-syscall RAM + thread-stack serialization/forking (CRIU-style) is **not** trivial. By contrast, **disk and 9P filesystem state** are 100% host-owned in pure Rust and can be snapshotted, diffed, rolled back, and forked cheaply and deterministically.
+- **Comparison vs. `nonkernel-rs`:** Drums targets full GUI desktops at native CPU speed; `nonkernel-rs` targets headless, ultra-lightweight (~73 MiB), zero-KVM, untamperable sandboxes.
+- **Honest architectural boundary:** Because `nonkernel-rs` avoids JSPI by running each guest `kthread` on a native Rust OS thread (`src/host.rs`), mid-syscall RAM + thread-stack serialization/forking (CRIU-style) is **not** trivial. By contrast, **disk and 9P filesystem state** are 100% host-owned in pure Rust and can be snapshotted, diffed, rolled back, and forked cheaply and deterministically.
 - **High-value ideas to borrow:** Copy-on-Write workspace staging (`--mount-cow`), forkable COW disk branches for parallel agent rollouts, and structured post-run integrity/verdict reports.
 
 ---
@@ -39,7 +39,7 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
   disk-backed spill for huge (>100 MiB) staged artifacts.
 
 ### 2. Structured Post-Run Security Verdict / Gate Report (`--report`) — *Implemented (exec)*; `audit-pkg --json` ships the package scorecard
-- `unkernel-rs exec --report` aggregates host-side telemetry into one JSON verdict (`PASS` / `ERROR` / `SUSPICIOUS`) with isolation posture (`sandbox_enabled`, `landlock_abi`, `net_enabled`, `jit`, `data_disk`), blocked DNS/TCP decisions, sensitive `fs.op` reads, decrypted-TX and unexpected POST/PUT writes, unique comms and observed domains, pending approvals, boot/JIT stats, and `:cow` workspace diffs. Pure aggregation lives in `src/report.rs` with unit tests.
+- `nonkernel-rs exec --report` aggregates host-side telemetry into one JSON verdict (`PASS` / `ERROR` / `SUSPICIOUS`) with isolation posture (`sandbox_enabled`, `landlock_abi`, `net_enabled`, `jit`, `data_disk`), blocked DNS/TCP decisions, sensitive `fs.op` reads, decrypted-TX and unexpected POST/PUT writes, unique comms and observed domains, pending approvals, boot/JIT stats, and `:cow` workspace diffs. Pure aggregation lives in `src/report.rs` with unit tests.
 - Shipped: compact human summary for non-JSON `exec --report`
   (`src/report.rs::render_human_report`) — verdict/exit, isolation posture,
   event counters, comms/domains, boot timings, and COW diffs; `--json` keeps
@@ -54,7 +54,7 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
 ### 3. Direct OCI Image Support (`--image <ref>`) — *Implemented*
 - Shipped in `src/oci.rs` + `src/main.rs`: Registry v2 pull with per-layer size/SHA-256 verification, gzip/tar unpack with whiteouts, cached private rootfs, and verified on `alpine:3.21` and `debian:bookworm-slim` in this fork.
 - **Original problem:** Booting arbitrary language ecosystems without manual image building.
-- **Idea:** Pull `linux/arm64` OCI images via Registry v2 HTTP API (reusing `ureq` + `sha2` + `flate2`), unpack layers with whiteout handling, and pack/cache an immutable `.erofs` (or ext4) rootfs under `~/.cache/unkernel-rs/images/<digest>/`.
+- **Idea:** Pull `linux/arm64` OCI images via Registry v2 HTTP API (reusing `ureq` + `sha2` + `flate2`), unpack layers with whiteout handling, and pack/cache an immutable `.erofs` (or ext4) rootfs under `~/.cache/nonkernel-rs/images/<digest>/`.
 - **Tradeoffs:** Needs careful handling of OCI `ENTRYPOINT`/`CMD`/`ENV`/`WORKDIR` defaults, whiteout files (`.wh.*`), and cross-platform image packing without requiring root or host `mkfs.erofs` binaries.
 
 ### 4. Host-to-Guest Port Forwarding (`-p [HOST_IP:]HOST_PORT:GUEST_PORT`) — *Implemented*
@@ -66,11 +66,11 @@ Captured proposals and inspiration for evolving `unkernel-rs` as a fast, rootles
   - **Git-style persistent delta overlays (`.ovl`):** Serialize `VmSnapshot` (dirty 4 KiB disk blocks + `:cow` workspace entries/whiteouts + parent/base SHA-256) to compact parent-chained overlay files on disk so branches survive restarts without duplicating base images, plus export `:cow` changes directly as `git diff` / patches.
   - Warm standby VM pool.
 
-### 6. Optional OCI Runtime Shim (`unkernel-rs oci ...`)
+### 6. Optional OCI Runtime Shim (`nonkernel-rs oci ...`)
 - **Idea:** Implement the minimal OCI runtime spec (`create`, `start`, `state`, `kill`, `delete`) if integrating directly with `docker --runtime`, `podman`, or `containerd` becomes useful.
 - **Status:** Lower priority than native CLI / Rust library / `serve` NDJSON ergonomics.
 
-### 7. Native MCP Server (`unkernel-rs mcp`) — *Implemented*
+### 7. Native MCP Server (`nonkernel-rs mcp`) — *Implemented*
 - Shipped in `src/mcp.rs` over stdio JSON-RPC: `vm_exec`, `vm_shell`, `vm_snapshot`, `vm_branch_exec`, `vm_diff`, `vm_read_file`, `vm_commit`, `vm_discard`, `vm_ram_snapshot`, `vm_diff_ram`, `vm_inspect`, and `vm_serve_audit`; verified with initialize/tools-list/tool-call smoke and the Python pytest suite.
 
 ---

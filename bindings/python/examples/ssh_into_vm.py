@@ -1,7 +1,7 @@
 """Boot a Linux 7.x Wasm micro-VM from Python and connect to it with real OpenSSH.
 
 Usage:
-    pip install unkernel-rs
+    pip install nonkernel-rs
     python bindings/python/examples/ssh_into_vm.py
 
 Zero Docker, zero KVM, zero root!
@@ -11,7 +11,7 @@ import os
 import subprocess
 import tempfile
 
-import unkernel_rs
+import nonkernel_rs
 
 SSH_PORT = 2222
 
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmpdir:
     pub_key = open(f"{key_path}.pub", encoding="utf-8").read().strip()
 
     print("Booting Linux 7.x Wasm micro-VM...")
-    with unkernel_rs.Vm(net=True, port_forwards=[f"127.0.0.1:{SSH_PORT}:22"]) as vm:
+    with nonkernel_rs.Vm(net=True, port_forwards=[f"127.0.0.1:{SSH_PORT}:22"]) as vm:
         setup = vm.shell(
             "apk add --no-cache dropbear && "
             "mkdir -p /etc/dropbear /root/.ssh && chmod 700 /root/.ssh && "

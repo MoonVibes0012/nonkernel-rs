@@ -8,11 +8,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-import unkernel_rs
+import nonkernel_rs
 
 
 def test_exec_shell_env_stdin_and_vmi():
-    with unkernel_rs.Vm(cpus=2) as vm:
+    with nonkernel_rs.Vm(cpus=2) as vm:
         assert vm.timings.cpus == 2
         assert vm.exec(["nproc"]).stdout_text.strip() == "2"
         res = vm.exec(["uname", "-a"])
@@ -38,7 +38,7 @@ def test_cow_workspace_snapshot_and_counterfactual_branching():
         host_dir = Path(tmp)
         (host_dir / "base.txt").write_text("initial\n")
 
-        with unkernel_rs.Vm(mounts=[f"{host_dir}:/work:cow"]) as vm:
+        with nonkernel_rs.Vm(mounts=[f"{host_dir}:/work:cow"]) as vm:
             r = vm.shell("echo step1 > /work/step.txt")
             assert r.ok
             snap = vm.snapshot()
@@ -79,7 +79,7 @@ def test_vmi_tls_and_python_audit_callback():
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            with unkernel_rs.Vm(
+            with nonkernel_rs.Vm(
                 net=True,
                 allow_lan=True,
                 vmi_tls=True,
@@ -110,7 +110,7 @@ def test_freeze_on_ask_approval_callback():
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         port = listener.getsockname()[1]
-        with unkernel_rs.Vm(
+        with nonkernel_rs.Vm(
             net=True,
             allow_lan=True,
             ask_net=True,
@@ -124,7 +124,7 @@ def test_freeze_on_ask_approval_callback():
 
 
 def test_manual_approval_while_exec_is_running():
-    with tempfile.TemporaryDirectory() as workspace, unkernel_rs.Vm(
+    with tempfile.TemporaryDirectory() as workspace, nonkernel_rs.Vm(
         mounts=[f"{workspace}:/work:cow"],
         ask_fs_write=True,
         freeze_on_ask=True,
@@ -148,7 +148,7 @@ def test_inbound_tcp_port_forward_http():
     import time
     import urllib.request
 
-    with unkernel_rs.Vm(port_forwards=["127.0.0.1:18091:8000"]) as vm:
+    with nonkernel_rs.Vm(port_forwards=["127.0.0.1:18091:8000"]) as vm:
         r = vm.shell(
             '(printf "HTTP/1.1 200 OK\\r\\nContent-Length: 14\\r\\n\\r\\nHELLO_WASM_VM\\n" '
             "| nc -l -p 8000 >/dev/null 2>&1) &",
@@ -177,7 +177,7 @@ def test_mcp_stdio_cli_roundtrip():
         },
     ]
     proc = subprocess.run(
-        [sys.executable, "-m", "unkernel_rs.mcp"],
+        [sys.executable, "-m", "nonkernel_rs.mcp"],
         input="\n".join(json.dumps(r) for r in reqs) + "\n",
         capture_output=True,
         text=True,
@@ -186,7 +186,7 @@ def test_mcp_stdio_cli_roundtrip():
     )
     lines = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
     assert len(lines) == 3
-    assert lines[0]["result"]["serverInfo"]["name"] == "unkernel-rs"
+    assert lines[0]["result"]["serverInfo"]["name"] == "nonkernel-rs"
     assert any(t["name"] == "vm_branch_exec" for t in lines[1]["result"]["tools"])
     body = json.loads(lines[2]["result"]["content"][0]["text"])
     assert body["ok"] is True
@@ -201,7 +201,7 @@ def test_portable_snapshot_save_load_and_branch():
         (host_dir / "seed.txt").write_text("seed\n")
         snap_file = Path(tmp) / "checkpoint.uksnap"
 
-        with unkernel_rs.Vm(mounts=[f"{host_dir}:/work:cow"]) as vm:
+        with nonkernel_rs.Vm(mounts=[f"{host_dir}:/work:cow"]) as vm:
             assert vm.shell("echo portable_state > /work/saved.txt").ok
             snap = vm.snapshot()
             snap.save(str(snap_file))
@@ -210,8 +210,8 @@ def test_portable_snapshot_save_load_and_branch():
         assert not (host_dir / "saved.txt").exists()
 
         with pytest.raises(RuntimeError, match="configured :cow mount"):
-            unkernel_rs.VmSnapshot.load(str(snap_file))
-        reloaded = unkernel_rs.VmSnapshot.load(str(snap_file), mounts=[f"{host_dir}:/work:cow"])
+            nonkernel_rs.VmSnapshot.load(str(snap_file))
+        reloaded = nonkernel_rs.VmSnapshot.load(str(snap_file), mounts=[f"{host_dir}:/work:cow"])
         with reloaded.branch() as branch:
             r = branch.shell("cat /work/saved.txt")
             assert r.ok
@@ -220,21 +220,21 @@ def test_portable_snapshot_save_load_and_branch():
 
 def test_ram_checkpoint_uses_local_resource_limits(tmp_path):
     checkpoint = str(tmp_path / "state.ukram")
-    with unkernel_rs.Vm(memory_mib=128, offline=True) as vm:
+    with nonkernel_rs.Vm(memory_mib=128, offline=True) as vm:
         assert vm.shell("echo checkpoint > /tmp/marker").ok
         vm.ram_snapshot().save(checkpoint)
 
     with pytest.raises(RuntimeError, match="configured CPU or memory limit"):
-        unkernel_rs.RamSnapshot.load(checkpoint, memory_mib=64)
+        nonkernel_rs.RamSnapshot.load(checkpoint, memory_mib=64)
     with pytest.raises(RuntimeError, match="matching locally selected kernel"):
-        unkernel_rs.RamSnapshot.load(checkpoint, kernel_version="another-version")
-    with unkernel_rs.RamSnapshot.load(checkpoint, cpus=1, memory_mib=128).restore() as restored:
+        nonkernel_rs.RamSnapshot.load(checkpoint, kernel_version="another-version")
+    with nonkernel_rs.RamSnapshot.load(checkpoint, cpus=1, memory_mib=128).restore() as restored:
         assert restored.shell("cat /tmp/marker").stdout_text.strip() == "checkpoint"
 
 
 def test_empty_allow_hosts_denies_all_egress():
     events = []
-    with unkernel_rs.Vm(
+    with nonkernel_rs.Vm(
         net=True,
         allow_hosts=[],
         audit=True,
@@ -252,7 +252,7 @@ def test_empty_allow_hosts_denies_all_egress():
 def test_time_warp_on_vm_and_snapshot_branch():
     import time
 
-    with unkernel_rs.Vm(time_warp=True) as vm:
+    with nonkernel_rs.Vm(time_warp=True) as vm:
         t0 = time.monotonic()
         r = vm.shell("a=$(cut -d' ' -f1 /proc/uptime); sleep 60; b=$(cut -d' ' -f1 /proc/uptime); echo \"$a $b\"")
         wall = time.monotonic() - t0
@@ -276,7 +276,7 @@ def test_vm_and_pool_drop_with_audit_callback_do_not_deadlock_gil():
     import gc
 
     vm_events = []
-    vm = unkernel_rs.Vm(on_audit=vm_events.append)
+    vm = nonkernel_rs.Vm(on_audit=vm_events.append)
     assert vm.exec(["true"]).ok
     snap = vm.snapshot()
     del vm
@@ -295,7 +295,7 @@ def test_port_forwards_keep_outbound_egress_blocked_by_default():
         host_port = sock.getsockname()[1]
 
     events = []
-    with unkernel_rs.Vm(
+    with nonkernel_rs.Vm(
         port_forwards=[f"127.0.0.1:{host_port}:8000"],
         audit=True,
         on_audit=events.append,
@@ -323,7 +323,7 @@ def test_port_forwards_keep_outbound_egress_blocked_by_default():
 
 
 def test_snapshot_branch_preserves_parent_allow_hosts():
-    with unkernel_rs.Vm(
+    with nonkernel_rs.Vm(
         net=True,
         allow_hosts=["allowed.invalid"],
     ) as parent:

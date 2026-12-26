@@ -1,9 +1,9 @@
+use nonkernel_rs::{
+    ExecOptions, ExecResult, MountSpec, NetDevice, NetDeviceFactory, RestoreOptions, Vm, VmConfig,
+};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use unkernel_rs::{
-    ExecOptions, ExecResult, MountSpec, NetDevice, NetDeviceFactory, RestoreOptions, Vm, VmConfig,
-};
 
 const BASE_MAC: [u8; 6] = [0x02, 0x55, 0x4b, 0x00, 0x00, 0x01];
 
