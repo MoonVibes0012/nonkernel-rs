@@ -3889,6 +3889,113 @@ mod tests {
     }
 
     #[test]
+    fn install_diagnose_script_starts_app_runs_checks_and_cleans_up() {
+        let script = build_install_diagnose_script(
+            "python3 -m http.server 8080",
+            &["wget -qO- http://127.0.0.1:8080/".to_string()],
+            Some("wget -qO- http://127.0.0.1:8080/"),
+            1_000,
+            30_000,
+            30_000,
+            10_000,
+            false,
+            true,
+        );
+
+        assert!(script.contains("APP_CMD='python3 -m http.server 8080'"));
+        assert!(script.contains("READY_CMD='wget -qO- http://127.0.0.1:8080/'"));
+        assert!(script.contains("run_diagnostic 'system'"));
+        assert!(script.contains("run_diagnostic 'user-6'"));
+        assert!(script.contains("wait \"$pid\""));
+        assert!(script.contains("kill -TERM \"$APP_PID\""));
+        assert!(script.contains("NONKERNEL_DIAG_REPORT_BEGIN"));
+        assert!(script.contains("NONKERNEL_DIAG_REPORT_END"));
+        assert!(script.contains("REQUIRE_APP_RUNNING=1"));
+    }
+
+    #[test]
+    fn install_diagnose_script_can_omit_builtin_checks() {
+        let script = build_install_diagnose_script(
+            "true",
+            &[],
+            None,
+            0,
+            1_000,
+            1_000,
+            1_000,
+            true,
+            false,
+        );
+
+        assert!(!script.contains("run_diagnostic 'system'"));
+        assert!(!script.contains("run_diagnostic 'processes'"));
+        assert!(script.contains("DIAG_COUNT=0"));
+    }
+
+    #[test]
+    fn install_diagnose_report_parser_extracts_sections() {
+        let output = r#"NONKERNEL_DIAG_REPORT_BEGIN
+app_pid=42
+app_was_running=1
+app_exit=143
+diagnostic_count=1
+--- diagnostic 0: system (exit=0) ---
+Linux guest 7.3.4
+--- app log (last 200 lines) ---
+Serving HTTP on 0.0.0.0 port 8080
+NONKERNEL_DIAG_REPORT_END"#;
+
+        let report = parse_install_diagnose_report(output);
+        assert_eq!(report.app_pid, Some(42));
+        assert_eq!(report.app_exit_code, Some(143));
+        assert!(report.app_was_running);
+        assert_eq!(report.diagnostic_count, 1);
+        assert_eq!(report.diagnostics[0].name, "system");
+        assert_eq!(report.diagnostics[0].exit_code, Some(0));
+        assert_eq!(report.diagnostics[0].output, "Linux guest 7.3.4");
+    }
+
+    #[test]
+    fn install_diagnose_cli_parses_packages_and_parallel_checks() {
+        let cli = Cli::parse_from([
+            "nonkernel-rs",
+            "install-diagnose",
+            "--net",
+            "--pkg",
+            "python3,curl",
+            "--app",
+            "python3 -m http.server 8080",
+            "--diagnose",
+            "curl -s http://127.0.0.1:8080/",
+            "--diagnose",
+            "ps -ef",
+            "--ready-cmd",
+            "curl -sf http://127.0.0.1:8080/",
+            "--json",
+        ]);
+
+        let Commands::InstallDiagnose {
+            packages,
+            app,
+            diagnoses,
+            ready_cmd,
+            json,
+            ..
+        } = cli.command
+        else {
+            panic!("expected InstallDiagnose");
+        };
+        assert_eq!(packages, vec!["python3", "curl"]);
+        assert_eq!(app, "python3 -m http.server 8080");
+        assert_eq!(diagnoses.len(), 2);
+        assert_eq!(
+            ready_cmd.as_deref(),
+            Some("curl -sf http://127.0.0.1:8080/")
+        );
+        assert!(json);
+    }
+
+    #[test]
     fn publish_without_explicit_net_keeps_egress_denied() {
         let cli = Cli::parse_from([
             "nonkernel-rs",
