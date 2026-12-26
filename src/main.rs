@@ -1741,22 +1741,22 @@ if kill -0 "$APP_PID" 2>/dev/null; then
     kill -KILL "$APP_PID" 2>/dev/null || true
   fi
 fi
-wait "$APP_PID" 2>/dev/null || true
+wait "$APP_PID" 2>/dev/null
 APP_EXIT=$?
 echo "$APP_EXIT" > "$APP_EXIT_FILE"
 
-FAILED=0
+FINAL_EXIT=0
 for i in $(seq 0 $((DIAG_COUNT-1)) 2>/dev/null || true); do
   code=$(cat "$DIAG_DIR/status/$i.exit" 2>/dev/null || echo 1)
   if [ "$code" != "0" ]; then
-    FAILED=1
+    FINAL_EXIT=1
   fi
 done
-if [ "$APP_WAS_RUNNING" = "0" ] && [ "$APP_EXIT" != "0" ]; then
-  FAILED=1
+if [ "$APP_WAS_RUNNING" = "0" ] && [ "$APP_EXIT" != "0" ] && [ "$FINAL_EXIT" = "0" ]; then
+  FINAL_EXIT="$APP_EXIT"
 fi
 if [ "$REQUIRE_APP_RUNNING" = "1" ] && [ "$APP_WAS_RUNNING" = "0" ]; then
-  FAILED=1
+  FINAL_EXIT=1
 fi
 
 echo "NONKERNEL_DIAG_REPORT_BEGIN"
@@ -1773,7 +1773,7 @@ done
 echo "--- app log (last 200 lines) ---"
 tail -n 200 "$APP_LOG" 2>/dev/null || true
 echo "NONKERNEL_DIAG_REPORT_END"
-exit "$FAILED"
+exit "$FINAL_EXIT"
 "#;
 
     template
