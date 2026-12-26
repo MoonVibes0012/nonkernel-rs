@@ -496,6 +496,72 @@ enum Commands {
         cmd: Vec<String>,
     },
 
+    /// Install packages, start an app, and run diagnostics while the app is live
+    InstallDiagnose {
+        #[command(flatten)]
+        vm: CommonVmArgs,
+
+        /// Guest user name or UID for the app and diagnostics (default: "user")
+        #[arg(short = 'u', long)]
+        user: Option<String>,
+
+        /// Guest working directory for the app and diagnostics
+        #[arg(short = 'w', long)]
+        cwd: Option<String>,
+
+        /// Environment variable KEY=VAL (repeatable)
+        #[arg(short = 'e', long = "env")]
+        env: Vec<String>,
+
+        /// Packages to install as root before starting the app
+        #[arg(long = "pkg", value_delimiter = ',')]
+        packages: Vec<String>,
+
+        /// Shell command that starts the app
+        #[arg(long)]
+        app: String,
+
+        /// Diagnostic shell command; repeatable. All diagnostics run in parallel
+        #[arg(long = "diagnose")]
+        diagnoses: Vec<String>,
+
+        /// Optional command that must exit 0 before diagnostics start
+        #[arg(long)]
+        ready_cmd: Option<String>,
+
+        /// Wait this many milliseconds after starting the app when no readiness check is used
+        #[arg(long, default_value_t = 1_000)]
+        startup_delay_ms: u64,
+
+        /// Maximum time to wait for the app readiness command
+        #[arg(long, default_value_t = 30_000)]
+        ready_timeout_ms: u64,
+
+        /// Per-diagnostic timeout in milliseconds
+        #[arg(long, default_value_t = 30_000)]
+        diagnose_timeout_ms: u64,
+
+        /// Grace period before force-killing the app after diagnostics finish
+        #[arg(long, default_value_t = 10_000)]
+        stop_timeout_ms: u64,
+
+        /// Do not run the built-in process/memory/disk/network/app-log diagnostics
+        #[arg(long)]
+        no_builtin_diagnostics: bool,
+
+        /// Fail if the app exits before diagnostics can run
+        #[arg(long)]
+        require_app_running: bool,
+
+        /// Emit structured JSON instead of raw guest output
+        #[arg(long)]
+        json: bool,
+
+        /// Whole workflow timeout in milliseconds; 0 disables it
+        #[arg(long, default_value_t = 300_000)]
+        timeout_ms: u64,
+    },
+
     /// Boot Linux and attach an interactive PTY shell; when stdin is piped
     /// (no TTY, headless/CI) it bridges a guest `sh -s` and exits on EOF.
     Shell {
@@ -809,6 +875,41 @@ fn run() -> Result<i32> {
             commit_cow,
             packages,
             cmd,
+        ),
+        Commands::InstallDiagnose {
+            vm,
+            user,
+            cwd,
+            env,
+            packages,
+            app,
+            diagnoses,
+            ready_cmd,
+            startup_delay_ms,
+            ready_timeout_ms,
+            diagnose_timeout_ms,
+            stop_timeout_ms,
+            no_builtin_diagnostics,
+            require_app_running,
+            json,
+            timeout_ms,
+        } => cmd_install_diagnose(
+            vm,
+            user,
+            cwd,
+            env,
+            packages,
+            app,
+            diagnoses,
+            ready_cmd,
+            startup_delay_ms,
+            ready_timeout_ms,
+            diagnose_timeout_ms,
+            stop_timeout_ms,
+            no_builtin_diagnostics,
+            require_app_running,
+            json,
+            timeout_ms,
         ),
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
@@ -1129,84 +1230,12 @@ fn cmd_exec(
         vm_args.report_events = Some(Arc::new(Mutex::new(Vec::new())));
     }
     let mut cfg = vm_args.to_vm_config()?;
-    let pkg_family: Option<&str> = if packages.is_empty() {
-        None
-    } else {
-        if vm_args.offline {
-            bail!(
-                "--pkg requires network access to download packages; remove --offline (or preinstall with --net once and reuse --disk)"
-            );
-        }
-        for name in &packages {
-            validate_package_name(name)?;
-        }
-        let family = match cfg.distro.as_deref() {
-            Some("debian") => "debian",
-            Some("alpine") | None => "alpine",
-            Some(other) => {
-                bail!("--pkg supports Alpine (apk) and Debian (apt); unsupported distro {other:?}")
-            }
-        };
-        if !cfg.net.enabled {
-            bail!(
-                "--pkg requires outbound networking: pass --net (package mirror fetches need egress)"
-            );
-        }
-        if cfg.net.allow_hosts.is_empty() {
-            cfg.net.allow_hosts.push(
-                if family == "debian" {
-                    "deb.debian.org"
-                } else {
-                    "dl-cdn.alpinelinux.org"
-                }
-                .to_string(),
-            );
-        }
-        Some(family)
-    };
+    let package_install = prepare_package_install(&vm_args, &mut cfg, &packages)?;
     let cfg_for_report = cfg.clone();
     let vm = Vm::boot(cfg)?;
 
-    if let Some(family) = pkg_family {
-        let mut install_opts = if family == "debian" {
-            let mut setup = String::from(
-                "apt-get update -qq >/dev/null 2>&1 && apt-get install -y --no-install-recommends",
-            );
-            for name in &packages {
-                setup.push(' ');
-                setup.push_str(name);
-            }
-            let mut opts = ExecOptions::shell(&setup);
-            opts.env
-                .insert("DEBIAN_FRONTEND".to_string(), "noninteractive".to_string());
-            opts
-        } else {
-            let mut setup = String::from(
-                "sed -i 's|https://dl-cdn.alpinelinux.org|http://dl-cdn.alpinelinux.org|g' /etc/apk/repositories 2>/dev/null || true; \
-                 apk add --no-cache",
-            );
-            for name in &packages {
-                setup.push(' ');
-                setup.push_str(name);
-            }
-            ExecOptions::shell(&setup)
-        };
-        install_opts.user = Some("root".to_string());
-        install_opts.timeout_ms = Some(180_000);
-        let install = vm.exec(&install_opts)?;
-        if install.exit_code != Some(0) {
-            let tool = if family == "debian" {
-                "apt-get install"
-            } else {
-                "apk add"
-            };
-            bail!(
-                "{tool} {:?} failed (exit {:?}): {}",
-                packages,
-                install.exit_code,
-                install.stderr_lossy()
-            );
-        }
+    if let Some(install) = &package_install {
+        run_package_install(&vm, install, &packages)?;
     }
 
     let mut exec_opts = ExecOptions::new(&cmd[0], &cmd[1..]);
@@ -1390,6 +1419,494 @@ fn cmd_exec(
             );
             let _ = err.flush();
         }
+    }
+
+    Ok(code)
+}
+
+#[derive(Debug, Clone)]
+struct PackageInstall {
+    family: &'static str,
+}
+
+fn prepare_package_install(
+    vm_args: &CommonVmArgs,
+    cfg: &mut VmConfig,
+    packages: &[String],
+) -> Result<Option<PackageInstall>> {
+    if packages.is_empty() {
+        return Ok(None);
+    }
+    if vm_args.offline {
+        bail!(
+            "--pkg requires network access to download packages; remove --offline (or preinstall with --net once and reuse --disk)"
+        );
+    }
+    for name in packages {
+        validate_package_name(name)?;
+    }
+    let family = match cfg.distro.as_deref() {
+        Some("debian") => "debian",
+        Some("alpine") | None => "alpine",
+        Some(other) => {
+            bail!("--pkg supports Alpine (apk) and Debian (apt); unsupported distro {other:?}")
+        }
+    };
+    if !cfg.net.enabled {
+        bail!(
+            "--pkg requires outbound networking: pass --net (package mirror fetches need egress)"
+        );
+    }
+    if cfg.net.allow_hosts.is_empty() {
+        cfg.net.allow_hosts.push(
+            if family == "debian" {
+                "deb.debian.org"
+            } else {
+                "dl-cdn.alpinelinux.org"
+            }
+            .to_string(),
+        );
+    }
+    Ok(Some(PackageInstall { family }))
+}
+
+fn package_install_script(family: &str, packages: &[String]) -> String {
+    let mut script = match family {
+        "debian" => String::from(
+            "apt-get update -qq >/dev/null 2>&1 && apt-get install -y --no-install-recommends",
+        ),
+        _ => String::from(
+            "sed -i 's|https://dl-cdn.alpinelinux.org|http://dl-cdn.alpinelinux.org|g' /etc/apk/repositories 2>/dev/null || true; \
+             apk add --no-cache",
+        ),
+    };
+    for name in packages {
+        script.push(' ');
+        script.push_str(name);
+    }
+    script
+}
+
+fn run_package_install(
+    vm: &Vm,
+    install: &PackageInstall,
+    packages: &[String],
+) -> Result<()> {
+    let mut opts = ExecOptions::shell(package_install_script(install.family, packages));
+    if install.family == "debian" {
+        opts.env
+            .insert("DEBIAN_FRONTEND".to_string(), "noninteractive".to_string());
+    }
+    opts.user = Some("root".to_string());
+    opts.timeout_ms = Some(180_000);
+    let result = vm.exec(&opts)?;
+    if result.exit_code != Some(0) {
+        let tool = if install.family == "debian" {
+            "apt-get install"
+        } else {
+            "apk add"
+        };
+        bail!(
+            "{tool} {packages:?} failed (exit {:?}): {}",
+            result.exit_code,
+            result.stderr_lossy()
+        );
+    }
+    Ok(())
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn builtin_diagnostic_commands() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "system",
+            "uname -a 2>/dev/null; cat /etc/os-release 2>/dev/null | head -n 8",
+        ),
+        (
+            "processes",
+            "ps -ef 2>/dev/null || ps aux 2>/dev/null || for p in /proc/[0-9]*; do pid=${p##*/}; cmd=$(tr '\\0' ' ' < \"$p/cmdline\" 2>/dev/null); [ -n \"$cmd\" ] && printf '%s %s\\n' \"$pid\" \"$cmd\"; done | head -n 200",
+        ),
+        (
+            "memory",
+            "free -m 2>/dev/null || cat /proc/meminfo 2>/dev/null",
+        ),
+        (
+            "disk",
+            "df -h 2>/dev/null || cat /proc/mounts 2>/dev/null",
+        ),
+        (
+            "network",
+            "ip addr 2>/dev/null || ifconfig 2>/dev/null || cat /proc/net/dev 2>/dev/null",
+        ),
+        (
+            "app-log",
+            "tail -n 200 \"$APP_LOG\" 2>/dev/null || true",
+        ),
+    ]
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DiagnosticResult {
+    index: usize,
+    name: String,
+    exit_code: Option<i32>,
+    output: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct InstallDiagnoseReport {
+    app_pid: Option<u32>,
+    app_exit_code: Option<i32>,
+    app_was_running: bool,
+    diagnostic_count: usize,
+    diagnostics: Vec<DiagnosticResult>,
+}
+
+fn parse_install_diagnose_report(output: &str) -> InstallDiagnoseReport {
+    let mut report = InstallDiagnoseReport {
+        app_pid: None,
+        app_exit_code: None,
+        app_was_running: false,
+        diagnostic_count: 0,
+        diagnostics: Vec::new(),
+    };
+    let mut current: Option<(usize, String, Option<i32>, Vec<String>)> = None;
+
+    for line in output.lines() {
+        if line == "NONKERNEL_DIAG_REPORT_END" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("app_pid=") {
+            report.app_pid = value.trim().parse().ok();
+        } else if let Some(value) = line.strip_prefix("app_exit=") {
+            report.app_exit_code = value.trim().parse().ok();
+        } else if let Some(value) = line.strip_prefix("app_was_running=") {
+            report.app_was_running = value.trim() == "1";
+        } else if line.starts_with("--- diagnostic ") {
+            if let Some((index, name, code, logs)) = current.take() {
+                report.diagnostics.push(DiagnosticResult {
+                    index,
+                    name,
+                    exit_code: code,
+                    output: logs.join("\n"),
+                });
+            }
+            let body = line
+                .trim_start_matches("--- diagnostic ")
+                .trim_end_matches(" ---");
+            let (index_text, rest) = body.split_once(": ").unwrap_or((body, ""));
+            let index = index_text.parse().unwrap_or(0);
+            let name = rest
+                .split_once(" (exit=")
+                .map(|(name, _)| name.to_string())
+                .unwrap_or_else(|| rest.to_string());
+            let exit_code = rest
+                .split_once("(exit=")
+                .and_then(|(_, value)| value.split_once(')'))
+                .and_then(|(code, _)| code.parse().ok());
+            current = Some((index, name, exit_code, Vec::new()));
+        } else if line.starts_with("--- app log") {
+            if let Some((index, name, code, logs)) = current.take() {
+                report.diagnostics.push(DiagnosticResult {
+                    index,
+                    name,
+                    exit_code: code,
+                    output: logs.join("\n"),
+                });
+            }
+        } else if let Some((_, _, _, logs)) = current.as_mut() {
+            logs.push(line.to_string());
+        }
+    }
+
+    if let Some((index, name, code, logs)) = current.take() {
+        report.diagnostics.push(DiagnosticResult {
+            index,
+            name,
+            exit_code: code,
+            output: logs.join("\n"),
+        });
+    }
+    report.diagnostic_count = report.diagnostics.len();
+    report
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_install_diagnose_script(
+    app: &str,
+    diagnoses: &[String],
+    ready_cmd: Option<&str>,
+    startup_delay_ms: u64,
+    ready_timeout_ms: u64,
+    diagnose_timeout_ms: u64,
+    stop_timeout_ms: u64,
+    no_builtin_diagnostics: bool,
+    require_app_running: bool,
+) -> String {
+    let mut calls = String::new();
+    let mut index = 0usize;
+
+    if !no_builtin_diagnostics {
+        for (name, command) in builtin_diagnostic_commands() {
+            calls.push_str(&format!(
+                "run_diagnostic {} {} {index} & DIAG_PIDS=\"$DIAG_PIDS $!\"\n",
+                shell_quote(name),
+                shell_quote(command),
+            ));
+            index += 1;
+        }
+    }
+
+    for command in diagnoses {
+        calls.push_str(&format!(
+            "run_diagnostic {} {} {index} & DIAG_PIDS=\"$DIAG_PIDS $!\"\n",
+            shell_quote(&format!("user-{index}")),
+            shell_quote(command),
+        ));
+        index += 1;
+    }
+
+    let template = r#"set -u
+DIAG_DIR=/tmp/nonkernel-install-diagnose
+rm -rf "$DIAG_DIR"
+mkdir -p "$DIAG_DIR/status"
+APP_LOG="$DIAG_DIR/app.log"
+APP_PID_FILE="$DIAG_DIR/app.pid"
+APP_EXIT_FILE="$DIAG_DIR/app.exit"
+READY_FILE="$DIAG_DIR/ready.exit"
+DIAG_COUNT=__DIAG_COUNT__
+
+run_diagnostic() {
+  diag_name="$1"
+  diag_cmd="$2"
+  diag_index="$3"
+  echo "$diag_name" > "$DIAG_DIR/name-$diag_index"
+  (
+    if command -v timeout >/dev/null 2>&1; then
+      timeout "__DIAG_TIMEOUT_SEC__" sh -c "$diag_cmd"
+    else
+      sh -c "$diag_cmd"
+    fi
+  ) >"$DIAG_DIR/diag-$diag_index.log" 2>&1
+  echo "$?" > "$DIAG_DIR/status/$diag_index.exit"
+}
+
+APP_CMD=__APP_CMD__
+READY_CMD=__READY_CMD__
+STARTUP_DELAY_MS=__STARTUP_DELAY_MS__
+READY_TIMEOUT_SEC=__READY_TIMEOUT_SEC__
+STOP_TIMEOUT_SEC=__STOP_TIMEOUT_SEC__
+REQUIRE_APP_RUNNING=__REQUIRE_APP_RUNNING__
+
+sh -c "$APP_CMD" >"$APP_LOG" 2>&1 &
+APP_PID=$!
+echo "$APP_PID" > "$APP_PID_FILE"
+
+ready=0
+if [ -n "$READY_CMD" ]; then
+  deadline=$(( $(date +%s) + READY_TIMEOUT_SEC ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if sh -c "$READY_CMD" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    if ! kill -0 "$APP_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.2
+  done
+else
+  sleep "$((STARTUP_DELAY_MS/1000)).$((STARTUP_DELAY_MS%1000))"
+fi
+echo "$ready" > "$READY_FILE"
+
+DIAG_PIDS=""
+__DIAG_CALLS__
+for pid in $DIAG_PIDS; do
+  wait "$pid" 2>/dev/null || true
+done
+
+APP_WAS_RUNNING=0
+if kill -0 "$APP_PID" 2>/dev/null; then
+  APP_WAS_RUNNING=1
+  kill -TERM "$APP_PID" 2>/dev/null || true
+  for _ in $(seq 1 "$STOP_TIMEOUT_SEC" 2>/dev/null || true); do
+    kill -0 "$APP_PID" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$APP_PID" 2>/dev/null; then
+    kill -KILL "$APP_PID" 2>/dev/null || true
+  fi
+fi
+wait "$APP_PID" 2>/dev/null
+APP_EXIT=$?
+echo "$APP_EXIT" > "$APP_EXIT_FILE"
+
+FINAL_EXIT=0
+for i in $(seq 0 $((DIAG_COUNT-1)) 2>/dev/null || true); do
+  code=$(cat "$DIAG_DIR/status/$i.exit" 2>/dev/null || echo 1)
+  if [ "$code" != "0" ]; then
+    FINAL_EXIT=1
+  fi
+done
+if [ "$APP_WAS_RUNNING" = "0" ] && [ "$APP_EXIT" != "0" ] && [ "$FINAL_EXIT" = "0" ]; then
+  FINAL_EXIT="$APP_EXIT"
+fi
+if [ "$REQUIRE_APP_RUNNING" = "1" ] && [ "$APP_WAS_RUNNING" = "0" ]; then
+  FINAL_EXIT=1
+fi
+
+echo "NONKERNEL_DIAG_REPORT_BEGIN"
+echo "app_pid=$APP_PID"
+echo "app_was_running=$APP_WAS_RUNNING"
+echo "app_exit=$APP_EXIT"
+echo "diagnostic_count=$DIAG_COUNT"
+for i in $(seq 0 $((DIAG_COUNT-1)) 2>/dev/null || true); do
+  name=$(cat "$DIAG_DIR/name-$i" 2>/dev/null || echo "diag-$i")
+  code=$(cat "$DIAG_DIR/status/$i.exit" 2>/dev/null || echo 1)
+  echo "--- diagnostic $i: $name (exit=$code) ---"
+  cat "$DIAG_DIR/diag-$i.log" 2>/dev/null || true
+done
+echo "--- app log (last 200 lines) ---"
+tail -n 200 "$APP_LOG" 2>/dev/null || true
+echo "NONKERNEL_DIAG_REPORT_END"
+exit "$FINAL_EXIT"
+"#;
+
+    template
+        .replace("__DIAG_COUNT__", &index.to_string())
+        .replace(
+            "__DIAG_TIMEOUT_SEC__",
+            &diagnose_timeout_ms.div_ceil(1000).to_string(),
+        )
+        .replace("__APP_CMD__", &shell_quote(app))
+        .replace(
+            "__READY_CMD__",
+            &ready_cmd.map(shell_quote).unwrap_or_else(|| "''".to_string()),
+        )
+        .replace("__STARTUP_DELAY_MS__", &startup_delay_ms.to_string())
+        .replace(
+            "__READY_TIMEOUT_SEC__",
+            &ready_timeout_ms.div_ceil(1000).to_string(),
+        )
+        .replace(
+            "__STOP_TIMEOUT_SEC__",
+            &stop_timeout_ms.div_ceil(1000).to_string(),
+        )
+        .replace(
+            "__REQUIRE_APP_RUNNING__",
+            if require_app_running { "1" } else { "0" },
+        )
+        .replace("__DIAG_CALLS__", &calls)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_install_diagnose(
+    vm_args: CommonVmArgs,
+    user: Option<String>,
+    cwd: Option<String>,
+    env_pairs: Vec<String>,
+    packages: Vec<String>,
+    app: String,
+    diagnoses: Vec<String>,
+    ready_cmd: Option<String>,
+    startup_delay_ms: u64,
+    ready_timeout_ms: u64,
+    diagnose_timeout_ms: u64,
+    stop_timeout_ms: u64,
+    no_builtin_diagnostics: bool,
+    require_app_running: bool,
+    json: bool,
+    timeout_ms: u64,
+) -> Result<i32> {
+    if app.trim().is_empty() {
+        bail!("--app must not be empty");
+    }
+    if diagnoses.is_empty() && no_builtin_diagnostics {
+        bail!("provide at least one --diagnose command or keep built-in diagnostics enabled");
+    }
+    if ready_timeout_ms == 0 || diagnose_timeout_ms == 0 || stop_timeout_ms == 0 {
+        bail!("ready, diagnostic, and stop timeouts must be greater than 0");
+    }
+
+    let mut env = BTreeMap::new();
+    for pair in env_pairs {
+        let Some((key, value)) = pair.split_once('=') else {
+            bail!("invalid --env {pair:?} (expected KEY=VAL)");
+        };
+        env.insert(key.to_string(), value.to_string());
+    }
+
+    let mut cfg = vm_args.to_vm_config()?;
+    let package_install = prepare_package_install(&vm_args, &mut cfg, &packages)?;
+    let vm = Vm::boot(cfg)?;
+
+    if let Some(install) = &package_install {
+        run_package_install(&vm, install, &packages)?;
+    }
+
+    let script = build_install_diagnose_script(
+        &app,
+        &diagnoses,
+        ready_cmd.as_deref(),
+        startup_delay_ms,
+        ready_timeout_ms,
+        diagnose_timeout_ms,
+        stop_timeout_ms,
+        no_builtin_diagnostics,
+        require_app_running,
+    );
+    let mut exec_opts = ExecOptions::shell(script);
+    exec_opts.user = user;
+    exec_opts.cwd = cwd;
+    exec_opts.env = env;
+    exec_opts.timeout_ms = exec_timeout_ms(timeout_ms);
+    exec_opts.max_buffer_bytes = Some(64 * 1024 * 1024);
+
+    let exec_outcome = vm.exec(&exec_opts);
+    let sandbox = vm.sandbox_status().clone();
+    vm.shutdown();
+
+    let result = match exec_outcome {
+        Ok(result) => result,
+        Err(error) => bail!("install-diagnose workflow failed: {error:#}"),
+    };
+    let report = parse_install_diagnose_report(&result.stdout_lossy());
+    let code = result
+        .exit_code
+        .or_else(|| result.signal.map(|signal| 128 + signal))
+        .unwrap_or(1);
+
+    if json {
+        let payload = serde_json::json!({
+            "stdout": result.stdout_lossy(),
+            "stderr": result.stderr_lossy(),
+            "exit_code": result.exit_code,
+            "signal": result.signal,
+            "pid": result.pid,
+            "app_pid": report.app_pid,
+            "app_exit_code": report.app_exit_code,
+            "app_was_running": report.app_was_running,
+            "diagnostic_count": report.diagnostic_count,
+            "diagnostics": report.diagnostics,
+            "sandbox": {
+                "enabled": sandbox.enabled,
+                "landlock_abi": sandbox.landlock_abi,
+                "net_blocked": sandbox.net_blocked,
+                "reason": sandbox.reason,
+            },
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&result.stdout)?;
+        stdout.flush()?;
+        let mut stderr = io::stderr().lock();
+        stderr.write_all(&result.stderr)?;
+        stderr.flush()?;
     }
 
     Ok(code)
@@ -3372,6 +3889,113 @@ mod tests {
     fn output_limit_must_be_positive() {
         assert_eq!(validate_output_limit(1024).unwrap(), 1024);
         assert!(validate_output_limit(0).is_err());
+    }
+
+    #[test]
+    fn install_diagnose_script_starts_app_runs_checks_and_cleans_up() {
+        let script = build_install_diagnose_script(
+            "python3 -m http.server 8080",
+            &["wget -qO- http://127.0.0.1:8080/".to_string()],
+            Some("wget -qO- http://127.0.0.1:8080/"),
+            1_000,
+            30_000,
+            30_000,
+            10_000,
+            false,
+            true,
+        );
+
+        assert!(script.contains("APP_CMD='python3 -m http.server 8080'"));
+        assert!(script.contains("READY_CMD='wget -qO- http://127.0.0.1:8080/'"));
+        assert!(script.contains("run_diagnostic 'system'"));
+        assert!(script.contains("run_diagnostic 'user-6'"));
+        assert!(script.contains("wait \"$pid\""));
+        assert!(script.contains("kill -TERM \"$APP_PID\""));
+        assert!(script.contains("NONKERNEL_DIAG_REPORT_BEGIN"));
+        assert!(script.contains("NONKERNEL_DIAG_REPORT_END"));
+        assert!(script.contains("REQUIRE_APP_RUNNING=1"));
+    }
+
+    #[test]
+    fn install_diagnose_script_can_omit_builtin_checks() {
+        let script = build_install_diagnose_script(
+            "true",
+            &[],
+            None,
+            0,
+            1_000,
+            1_000,
+            1_000,
+            true,
+            false,
+        );
+
+        assert!(!script.contains("run_diagnostic 'system'"));
+        assert!(!script.contains("run_diagnostic 'processes'"));
+        assert!(script.contains("DIAG_COUNT=0"));
+    }
+
+    #[test]
+    fn install_diagnose_report_parser_extracts_sections() {
+        let output = r#"NONKERNEL_DIAG_REPORT_BEGIN
+app_pid=42
+app_was_running=1
+app_exit=143
+diagnostic_count=1
+--- diagnostic 0: system (exit=0) ---
+Linux guest 7.3.4
+--- app log (last 200 lines) ---
+Serving HTTP on 0.0.0.0 port 8080
+NONKERNEL_DIAG_REPORT_END"#;
+
+        let report = parse_install_diagnose_report(output);
+        assert_eq!(report.app_pid, Some(42));
+        assert_eq!(report.app_exit_code, Some(143));
+        assert!(report.app_was_running);
+        assert_eq!(report.diagnostic_count, 1);
+        assert_eq!(report.diagnostics[0].name, "system");
+        assert_eq!(report.diagnostics[0].exit_code, Some(0));
+        assert_eq!(report.diagnostics[0].output, "Linux guest 7.3.4");
+    }
+
+    #[test]
+    fn install_diagnose_cli_parses_packages_and_parallel_checks() {
+        let cli = Cli::parse_from([
+            "nonkernel-rs",
+            "install-diagnose",
+            "--net",
+            "--pkg",
+            "python3,curl",
+            "--app",
+            "python3 -m http.server 8080",
+            "--diagnose",
+            "curl -s http://127.0.0.1:8080/",
+            "--diagnose",
+            "ps -ef",
+            "--ready-cmd",
+            "curl -sf http://127.0.0.1:8080/",
+            "--json",
+        ]);
+
+        let Commands::InstallDiagnose {
+            packages,
+            app,
+            diagnoses,
+            ready_cmd,
+            json,
+            ..
+        } = cli.command
+        else {
+            panic!("expected InstallDiagnose");
+        };
+        assert_eq!(packages, vec!["python3", "curl"]);
+        assert_eq!(app, "python3 -m http.server 8080");
+        assert_eq!(diagnoses.len(), 2);
+        assert_eq!(
+            ready_cmd.as_deref(),
+            Some("curl -sf http://127.0.0.1:8080/")
+        );
+        assert!(json);
     }
 
     #[test]

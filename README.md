@@ -244,6 +244,19 @@ nonkernel-rs exec --net --distro debian --mem 768 --disk ./deb.ext4 --pkg jq -- 
 nonkernel-rs exec --net --disk ./state.ext4 -u root -- apk add --no-cache jq
 nonkernel-rs exec --net --distro debian --mem 768 -u root -- apt-get install -y jq
 
+# Install app dependencies, start the app, and run diagnostics while it is live
+nonkernel-rs install-diagnose --net --disk ./state.ext4 \
+  --pkg python3,curl \
+  --app "python3 -m http.server 8080" \
+  --ready-cmd "curl -sf http://127.0.0.1:8080/" \
+  --diagnose "curl -s http://127.0.0.1:8080/" \
+  --diagnose "ps -ef" \
+  --json
+```
+
+Diagnostics run in parallel after the optional readiness check or startup delay. Built-in checks cover system identity, processes, memory, disk, network, and the app log; pass `--no-builtin-diagnostics` to disable them. The app receives `TERM`, then `KILL` if it does not stop within `--stop-timeout-ms`. JSON output includes the app PID/exit code and each diagnostic's exit code and captured output.
+
+```bash
 # Boot Debian 13, or any Docker Hub / OCI image (--image)
 nonkernel-rs exec --distro debian --mem 384 -- uname -a
 nonkernel-rs exec --image alpine:3.21 -- cat /etc/os-release
