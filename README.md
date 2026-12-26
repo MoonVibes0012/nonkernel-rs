@@ -256,6 +256,9 @@ nonkernel-rs install-diagnose --net --disk ./state.ext4 \
 
 Diagnostics run in parallel after the optional readiness check or startup delay. Built-in checks cover system identity, processes, memory, disk, network, and the app log; pass `--no-builtin-diagnostics` to disable them. The app receives `TERM`, then `KILL` if it does not stop within `--stop-timeout-ms`. JSON output includes the app PID/exit code and each diagnostic's exit code and captured output.
 
+# Check whether an APK, Android ELF, Windows PE, or Linux ELF can run in the guest
+nonkernel-rs compat-check ./app-debug.apk --json
+
 ```bash
 # Boot Debian 13, or any Docker Hub / OCI image (--image)
 nonkernel-rs exec --distro debian --mem 384 -- uname -a

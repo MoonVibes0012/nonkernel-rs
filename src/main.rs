@@ -562,6 +562,16 @@ enum Commands {
         timeout_ms: u64,
     },
 
+    /// Inspect an APK/ELF/PE artifact and explain whether it can run in the guest
+    CompatCheck {
+        /// Artifact path on the host
+        path: String,
+
+        /// Emit structured JSON
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Boot Linux and attach an interactive PTY shell; when stdin is piped
     /// (no TTY, headless/CI) it bridges a guest `sh -s` and exits on EOF.
     Shell {
@@ -911,6 +921,7 @@ fn run() -> Result<i32> {
             json,
             timeout_ms,
         ),
+        Commands::CompatCheck { path, json } => cmd_compat_check(&path, json),
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
         Commands::Mcp { vm, snapshot_dir } => {
@@ -1910,6 +1921,155 @@ fn cmd_install_diagnose(
     }
 
     Ok(code)
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ArtifactCompatibility {
+    path: String,
+    kind: &'static str,
+    architecture: Option<&'static str>,
+    runnable_in_guest: Option<bool>,
+    reason: String,
+    recommendation: String,
+}
+
+fn machine_name(machine: u16) -> Option<&'static str> {
+    match machine {
+        0x014c => Some("x86_32"),
+        0x8664 => Some("x86_64"),
+        0x00b7 | 0xaa64 => Some("aarch64"),
+        0xa641 => Some("arm64ec"),
+        _ => None,
+    }
+}
+
+fn classify_artifact(path: &std::path::Path, head: &[u8]) -> ArtifactCompatibility {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let is_zip = head.starts_with(b"PK\x03\x04");
+    let is_elf = head.starts_with(b"\x7fELF");
+    let pe_offset = if head.len() >= 0x40 {
+        u32::from_le_bytes(head[0x3c..0x40].try_into().unwrap_or([0; 4])) as usize
+    } else {
+        0
+    };
+    let is_pe = head.starts_with(b"MZ")
+        && pe_offset + 6 <= head.len()
+        && head
+            .get(pe_offset..pe_offset + 4)
+            .is_some_and(|sig| sig == b"PE\0\0");
+
+    if is_zip && extension == "apk" {
+        return ArtifactCompatibility {
+            path: path.to_string_lossy().into_owned(),
+            kind: "android-apk",
+            architecture: None,
+            runnable_in_guest: Some(false),
+            reason: "APK adalah paket Android dan memerlukan PackageManager, Bionic, JNI, dan framework Android; guest nonkernel adalah Linux AArch64 tanpa runtime Android.".into(),
+            recommendation: "Jalankan di perangkat/emulator Android, atau buat build Linux native dari sumbernya. APK tidak bisa diinstall dengan --pkg.".into(),
+        };
+    }
+
+    if is_elf {
+        let class = head.get(4).copied();
+        let machine = if head.len() >= 20 {
+            u16::from_le_bytes([head[18], head[19]])
+        } else {
+            0
+        };
+        let architecture = machine_name(machine);
+        let is_android = head.windows(18).any(|window| {
+            window.starts_with(b"/system/bin/linker") || window.starts_with(b"/system/bin/linker64")
+        });
+
+        if is_android {
+            return ArtifactCompatibility {
+                path: path.to_string_lossy().into_owned(),
+                kind: "android-elf",
+                architecture,
+                runnable_in_guest: Some(false),
+                reason: "ELF ini memakai interpreter Bionic Android (/system/bin/linker64) dan bergantung pada library Android; guest nonkernel memakai runtime Linux biasa.".into(),
+                recommendation: "Jalankan di Android, atau build ulang untuk target Linux glibc/musl. Wine/Box64 Android juga tidak bisa dipakai langsung di guest.".into(),
+            };
+        }
+
+        let runnable = architecture == Some("aarch64") && class == Some(2);
+        return ArtifactCompatibility {
+            path: path.to_string_lossy().into_owned(),
+            kind: "linux-elf",
+            architecture,
+            runnable_in_guest: Some(runnable),
+            reason: if runnable {
+                "ELF AArch64 Linux dengan interpreter non-Android; secara arsitektur cocok dengan guest.".into()
+            } else {
+                "ELF Linux ini tidak cocok dengan arsitektur/kelas guest AArch64 atau tidak dapat diidentifikasi sebagai ELF64.".into()
+            },
+            recommendation: if runnable {
+                "Coba `nonkernel-rs exec --offline -- <binary>` atau `install-diagnose` bila perlu paket.".into()
+            } else {
+                "Gunakan binary AArch64 Linux, atau jalankan pada sistem yang sesuai.".into()
+            },
+        };
+    }
+
+    if is_pe {
+        let pe_offset = u32::from_le_bytes(head[0x3c..0x40].try_into().unwrap_or([0; 4])) as usize;
+        let machine = if head.len() >= pe_offset + 6 {
+            u16::from_le_bytes([head[pe_offset + 4], head[pe_offset + 5]])
+        } else {
+            0
+        };
+        return ArtifactCompatibility {
+            path: path.to_string_lossy().into_owned(),
+            kind: "windows-pe",
+            architecture: machine_name(machine),
+            runnable_in_guest: Some(false),
+            reason: "PE adalah executable Windows. Guest nonkernel tidak menyediakan Windows API, Wine, atau Box64 Linux yang sesuai; Box64 yang dibundel ExeStart adalah build Android.".into(),
+            recommendation: "Gunakan Wine/Box64 pada runtime Linux yang sesuai, atau jalankan di Windows/Android dengan stack Wine yang lengkap.".into(),
+        };
+    }
+
+    ArtifactCompatibility {
+        path: path.to_string_lossy().into_owned(),
+        kind: if is_zip { "zip" } else { "unknown" },
+        architecture: None,
+        runnable_in_guest: None,
+        reason: "Format artifact tidak dapat diidentifikasi dari header awal.".into(),
+        recommendation: "Periksa file secara manual atau berikan artifact ELF/PE/APK yang valid.".into(),
+    }
+}
+
+fn cmd_compat_check(path: &str, json: bool) -> Result<i32> {
+    let artifact_path = std::path::Path::new(path);
+    let mut file = std::fs::File::open(artifact_path)?;
+    let mut head = vec![0u8; 64 * 1024];
+    let read = std::io::Read::read(&mut file, &mut head)?;
+    head.truncate(read);
+    let report = classify_artifact(artifact_path, &head);
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("path: {}", report.path);
+        println!("kind: {}", report.kind);
+        if let Some(arch) = report.architecture {
+            println!("architecture: {arch}");
+        }
+        println!(
+            "runnable_in_guest: {}",
+            match report.runnable_in_guest {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "unknown",
+            }
+        );
+        println!("reason: {}", report.reason);
+        println!("recommendation: {}", report.recommendation);
+    }
+    Ok(0)
 }
 
 struct RawModeGuard {
@@ -3956,6 +4116,49 @@ NONKERNEL_DIAG_REPORT_END"#;
         assert_eq!(report.diagnostics[0].name, "system");
         assert_eq!(report.diagnostics[0].exit_code, Some(0));
         assert_eq!(report.diagnostics[0].output, "Linux guest 7.3.4");
+    }
+
+    #[test]
+    fn compat_check_classifies_artifact_formats() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let apk_path = dir.path().join("app.apk");
+        let apk = classify_artifact(&apk_path, b"PK\x03\x04");
+        assert_eq!(apk.kind, "android-apk");
+        assert_eq!(apk.runnable_in_guest, Some(false));
+
+        let mut android_elf = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
+        android_elf.resize(20, 0);
+        android_elf[18] = 0xb7;
+        android_elf[19] = 0;
+        android_elf.extend_from_slice(b"/system/bin/linker64\0");
+        let android_path = dir.path().join("libwine64.so");
+        let android = classify_artifact(&android_path, &android_elf);
+        assert_eq!(android.kind, "android-elf");
+        assert_eq!(android.architecture, Some("aarch64"));
+        assert_eq!(android.runnable_in_guest, Some(false));
+
+        let mut pe = vec![0u8; 256];
+        pe[0] = b'M';
+        pe[1] = b'Z';
+        pe[0x3c..0x40].copy_from_slice(&128u32.to_le_bytes());
+        pe[128..132].copy_from_slice(b"PE\0\0");
+        pe[132..134].copy_from_slice(&0x8664u16.to_le_bytes());
+        let pe_path = dir.path().join("game.exe");
+        let windows = classify_artifact(&pe_path, &pe);
+        assert_eq!(windows.kind, "windows-pe");
+        assert_eq!(windows.architecture, Some("x86_64"));
+        assert_eq!(windows.runnable_in_guest, Some(false));
+
+        let mut linux_elf = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
+        linux_elf.resize(20, 0);
+        linux_elf[18] = 0xb7;
+        linux_elf[19] = 0;
+        linux_elf.extend_from_slice(b"/lib/ld-linux-aarch64.so.1\0");
+        let linux_path = dir.path().join("native");
+        let linux = classify_artifact(&linux_path, &linux_elf);
+        assert_eq!(linux.kind, "linux-elf");
+        assert_eq!(linux.runnable_in_guest, Some(true));
     }
 
     #[test]
