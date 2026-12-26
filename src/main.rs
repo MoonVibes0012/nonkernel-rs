@@ -1778,7 +1778,10 @@ exit "$FINAL_EXIT"
 
     template
         .replace("__DIAG_COUNT__", &index.to_string())
-        .replace("__DIAG_TIMEOUT_SEC__", &((diagnose_timeout_ms + 999) / 1000).to_string())
+        .replace(
+            "__DIAG_TIMEOUT_SEC__",
+            &diagnose_timeout_ms.div_ceil(1000).to_string(),
+        )
         .replace("__APP_CMD__", &shell_quote(app))
         .replace(
             "__READY_CMD__",
@@ -1787,11 +1790,11 @@ exit "$FINAL_EXIT"
         .replace("__STARTUP_DELAY_MS__", &startup_delay_ms.to_string())
         .replace(
             "__READY_TIMEOUT_SEC__",
-            &((ready_timeout_ms + 999) / 1000).to_string(),
+            &ready_timeout_ms.div_ceil(1000).to_string(),
         )
         .replace(
             "__STOP_TIMEOUT_SEC__",
-            &((stop_timeout_ms + 999) / 1000).to_string(),
+            &stop_timeout_ms.div_ceil(1000).to_string(),
         )
         .replace(
             "__REQUIRE_APP_RUNNING__",
