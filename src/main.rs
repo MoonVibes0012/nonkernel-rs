@@ -9,6 +9,7 @@ use nonkernel_rs::{
     Vm, VmConfig, VmSnapshot, open_audit_file, peak_rss_mib, terminal_approval_callback,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wasmtime::{Config, Engine, Result, bail};
+use zip::ZipArchive;
 
 const MAX_STDIN_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SERVE_WORKERS: usize = 32;
@@ -572,6 +574,20 @@ enum Commands {
         json: bool,
     },
 
+    /// Verify an APK/ZIP artifact: checksum, CRC, required markers, native ELFs, and Wine assets
+    ArtifactAudit {
+        /// Artifact path on the host
+        path: String,
+
+        /// Emit structured JSON
+        #[arg(long)]
+        json: bool,
+
+        /// Skip decompressing every ZIP entry for CRC verification
+        #[arg(long)]
+        skip_crc: bool,
+    },
+
     /// Boot Linux and attach an interactive PTY shell; when stdin is piped
     /// (no TTY, headless/CI) it bridges a guest `sh -s` and exits on EOF.
     Shell {
@@ -922,6 +938,11 @@ fn run() -> Result<i32> {
             timeout_ms,
         ),
         Commands::CompatCheck { path, json } => cmd_compat_check(&path, json),
+        Commands::ArtifactAudit {
+            path,
+            json,
+            skip_crc,
+        } => cmd_artifact_audit(&path, json, !skip_crc),
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
         Commands::Mcp { vm, snapshot_dir } => {
@@ -2063,6 +2084,312 @@ fn cmd_compat_check(path: &str, json: bool) -> Result<i32> {
         println!("recommendation: {}", report.recommendation);
     }
     Ok(0)
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct NativeLibraryAudit {
+    path: String,
+    architecture: Option<String>,
+    android_bionic: bool,
+    interpreter: Option<String>,
+    size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct WineAssetAudit {
+    entries: usize,
+    tier: Option<String>,
+    has_wine_loader: bool,
+    has_wineserver: bool,
+    has_box64: bool,
+    has_jni: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ArtifactAuditReport {
+    path: String,
+    sha256: String,
+    size_bytes: u64,
+    kind: &'static str,
+    architecture: Option<&'static str>,
+    runnable_in_guest: Option<bool>,
+    zip_entries: Option<usize>,
+    crc_verified: Option<bool>,
+    required_files: Vec<String>,
+    missing_files: Vec<String>,
+    native_libraries: Vec<NativeLibraryAudit>,
+    wine_assets: Option<WineAssetAudit>,
+    warnings: Vec<String>,
+    errors: Vec<String>,
+    recommendation: String,
+}
+
+fn elf_interpreter(head: &[u8]) -> Option<String> {
+    let needle = b"/system/bin/linker";
+    let pos = head
+        .windows(needle.len())
+        .position(|window| window == needle)?;
+    let end = head[pos..]
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(head.len() - pos);
+    String::from_utf8(head[pos..pos + end].to_vec()).ok()
+}
+
+fn audit_artifact(path: &std::path::Path, verify_crc: bool) -> Result<ArtifactAuditReport> {
+    let mut file = std::fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let sha256 = format!("{:x}", hasher.finalize());
+
+    let mut head = vec![0u8; 64 * 1024];
+    let mut head_file = std::fs::File::open(path)?;
+    let read = head_file.read(&mut head)?;
+    head.truncate(read);
+    let compatibility = classify_artifact(path, &head);
+
+    let mut report = ArtifactAuditReport {
+        path: path.to_string_lossy().into_owned(),
+        sha256,
+        size_bytes: metadata.len(),
+        kind: compatibility.kind,
+        architecture: compatibility.architecture,
+        runnable_in_guest: compatibility.runnable_in_guest,
+        zip_entries: None,
+        crc_verified: None,
+        required_files: Vec::new(),
+        missing_files: Vec::new(),
+        native_libraries: Vec::new(),
+        wine_assets: None,
+        warnings: Vec::new(),
+        errors: Vec::new(),
+        recommendation: compatibility.recommendation,
+    };
+
+    if compatibility.kind == "android-apk" {
+        report.required_files = vec![
+            "AndroidManifest.xml".to_string(),
+            "classes.dex".to_string(),
+            "resources.arsc".to_string(),
+        ];
+    }
+
+    if !head.starts_with(b"PK\x03\x04") {
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("apk"))
+        {
+            report
+                .errors
+                .push("File ber ekstensi .apk tetapi bukan ZIP/APK yang valid.".into());
+        }
+        return Ok(report);
+    }
+
+    let zip_file = std::fs::File::open(path)?;
+    let mut archive = ZipArchive::new(zip_file)?;
+    report.zip_entries = Some(archive.len());
+
+    let mut present_files = std::collections::HashSet::new();
+    let mut wine_entries = 0usize;
+    let mut wine_tier = None;
+    let mut has_wine_loader = false;
+    let mut has_wineserver = false;
+    let mut has_box64 = false;
+    let mut has_jni = false;
+
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.name()?.to_string();
+        let size_bytes = entry.size();
+        present_files.insert(name.clone());
+
+        if name.starts_with("assets/wine/") {
+            wine_entries += 1;
+        }
+        if name == "assets/wine/TIER.txt" {
+            let mut tier = String::new();
+            entry.read_to_string(&mut tier)?;
+            wine_tier = Some(tier.trim().to_string());
+        }
+
+        let is_native = name.starts_with("lib/") && name.ends_with(".so") && !name.ends_with('/');
+        if is_native {
+            let mut elf_head = Vec::with_capacity(64 * 1024);
+            entry.by_ref().take(64 * 1024).read_to_end(&mut elf_head)?;
+            let elf = classify_artifact(std::path::Path::new(&name), &elf_head);
+            let interpreter = elf_interpreter(&elf_head);
+            let android_bionic = interpreter
+                .as_deref()
+                .is_some_and(|value| value.starts_with("/system/bin/linker"));
+
+            if name.ends_with("/libwine64.so") || name.ends_with("/libwine.so") {
+                has_wine_loader = true;
+            }
+            if name.ends_with("/libwineserver.so") {
+                has_wineserver = true;
+            }
+            if name.ends_with("/libbox64.so") {
+                has_box64 = true;
+            }
+            if name.ends_with("/libexestart_jni.so") {
+                has_jni = true;
+            }
+
+            report.native_libraries.push(NativeLibraryAudit {
+                path: name.clone(),
+                architecture: elf.architecture.map(str::to_string),
+                android_bionic,
+                interpreter,
+                size_bytes,
+            });
+        }
+
+        if verify_crc && let Err(error) = io::copy(&mut entry, &mut io::sink()) {
+            report.crc_verified = Some(false);
+            report
+                .errors
+                .push(format!("CRC/decompress gagal pada {name}: {error}"));
+        }
+    }
+
+    if verify_crc && report.crc_verified.is_none() {
+        report.crc_verified = Some(true);
+    }
+
+    report.missing_files = report
+        .required_files
+        .iter()
+        .filter(|name| !present_files.contains(*name))
+        .cloned()
+        .collect();
+    if !report.missing_files.is_empty() {
+        report.errors.push(format!(
+            "Marker APK hilang: {}",
+            report.missing_files.join(", ")
+        ));
+    }
+
+    if compatibility.kind == "android-apk" {
+        if report.native_libraries.is_empty() {
+            report
+                .warnings
+                .push("APK tidak berisi library native; ini mungkin build no-wine atau aplikasi murni Java/Kotlin.".into());
+        }
+        if wine_entries > 0 {
+            report.wine_assets = Some(WineAssetAudit {
+                entries: wine_entries,
+                tier: wine_tier,
+                has_wine_loader,
+                has_wineserver,
+                has_box64,
+                has_jni,
+            });
+            if !has_wine_loader {
+                report.warnings.push(
+                    "Aset Wine ada tetapi loader libwine64.so/libwine.so tidak ditemukan.".into(),
+                );
+            }
+            if !has_wineserver {
+                report
+                    .warnings
+                    .push("libwineserver.so tidak ditemukan; Wine mungkin tidak bisa menjalankan proses server.".into());
+            }
+            if !has_box64 {
+                report.warnings.push(
+                    "libbox64.so tidak ditemukan; fallback x86/x86_64 ke Box64 tidak tersedia."
+                        .into(),
+                );
+            }
+            if !has_jni {
+                report.warnings.push(
+                    "libexestart_jni.so tidak ditemukan; bridge JNI native tidak tersedia.".into(),
+                );
+            }
+        }
+    }
+
+    Ok(report)
+}
+
+fn cmd_artifact_audit(path: &str, json: bool, verify_crc: bool) -> Result<i32> {
+    let report = audit_artifact(std::path::Path::new(path), verify_crc)?;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("path: {}", report.path);
+        println!("sha256: {}", report.sha256);
+        println!("size_bytes: {}", report.size_bytes);
+        println!("kind: {}", report.kind);
+        if let Some(architecture) = report.architecture {
+            println!("architecture: {architecture}");
+        }
+        println!(
+            "runnable_in_guest: {}",
+            match report.runnable_in_guest {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "unknown",
+            }
+        );
+        if let Some(entries) = report.zip_entries {
+            println!("zip_entries: {entries}");
+        }
+        if let Some(crc) = report.crc_verified {
+            println!("crc_verified: {}", if crc { "yes" } else { "no" });
+        }
+        if !report.required_files.is_empty() {
+            println!("required_files: {}", report.required_files.join(", "));
+        }
+        if !report.missing_files.is_empty() {
+            println!("missing_files: {}", report.missing_files.join(", "));
+        }
+        if report.native_libraries.is_empty() {
+            println!("native_libraries: none");
+        } else {
+            println!("native_libraries:");
+            for library in &report.native_libraries {
+                println!(
+                    "  - {} [{}] bionic={} interpreter={} size={}",
+                    library.path,
+                    library.architecture.as_deref().unwrap_or("unknown"),
+                    library.android_bionic,
+                    library.interpreter.as_deref().unwrap_or("-"),
+                    library.size_bytes
+                );
+            }
+        }
+        if let Some(wine) = &report.wine_assets {
+            println!(
+                "wine_assets: entries={} tier={} loader={} wineserver={} box64={} jni={}",
+                wine.entries,
+                wine.tier.as_deref().unwrap_or("unknown"),
+                wine.has_wine_loader,
+                wine.has_wineserver,
+                wine.has_box64,
+                wine.has_jni
+            );
+        }
+        for warning in &report.warnings {
+            println!("warning: {warning}");
+        }
+        for error in &report.errors {
+            println!("error: {error}");
+        }
+        println!("recommendation: {}", report.recommendation);
+    }
+
+    Ok(if report.errors.is_empty() { 0 } else { 1 })
 }
 
 struct RawModeGuard {
@@ -4143,6 +4470,67 @@ NONKERNEL_DIAG_REPORT_END"#;
         let linux = classify_artifact(&linux_path, &linux_elf);
         assert_eq!(linux.kind, "linux-elf");
         assert_eq!(linux.runnable_in_guest, Some(true));
+    }
+
+    #[test]
+    fn artifact_audit_reads_apk_markers_native_libs_and_wine_tier() {
+        use std::io::Write;
+        use zip::write::{FileOptions, ZipWriter};
+
+        let dir = tempfile::tempdir().unwrap();
+        let apk_path = dir.path().join("exestart.apk");
+        let mut zip = ZipWriter::new(std::fs::File::create(&apk_path).unwrap());
+        let options =
+            FileOptions::<'_, '_, ()>::default().compression_method(zip::CompressionMethod::Stored);
+
+        for (name, content) in [
+            ("AndroidManifest.xml", b"<manifest/>".as_slice()),
+            ("classes.dex", b"dex\n035".as_slice()),
+            ("resources.arsc", b"arsc".as_slice()),
+            ("assets/wine/TIER.txt", b"with-wine".as_slice()),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(content).unwrap();
+        }
+
+        let mut elf = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
+        elf.resize(20, 0);
+        elf[18] = 0xb7;
+        elf[19] = 0;
+        elf.extend_from_slice(b"/system/bin/linker64\0");
+        zip.start_file("lib/arm64-v8a/libwine64.so", options)
+            .unwrap();
+        zip.write_all(&elf).unwrap();
+        zip.finish().unwrap();
+
+        let report = audit_artifact(&apk_path, false).unwrap();
+        assert_eq!(report.kind, "android-apk");
+        assert_eq!(report.zip_entries, Some(5));
+        assert!(report.missing_files.is_empty());
+        assert_eq!(report.native_libraries.len(), 1);
+        assert_eq!(
+            report.native_libraries[0].architecture.as_deref(),
+            Some("aarch64")
+        );
+        assert!(report.native_libraries[0].android_bionic);
+        assert_eq!(
+            report.native_libraries[0].interpreter.as_deref(),
+            Some("/system/bin/linker64")
+        );
+        let wine = report.wine_assets.as_ref().unwrap();
+        assert_eq!(wine.entries, 1);
+        assert_eq!(wine.tier.as_deref(), Some("with-wine"));
+        assert!(wine.has_wine_loader);
+        assert!(!wine.has_wineserver);
+        assert!(!wine.has_box64);
+        assert!(!wine.has_jni);
+        assert!(report.errors.is_empty());
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("libwineserver.so"))
+        );
     }
 
     #[test]

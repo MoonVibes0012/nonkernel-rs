@@ -259,6 +259,10 @@ Diagnostics run in parallel after the optional readiness check or startup delay.
 # Check whether an APK, Android ELF, Windows PE, or Linux ELF can run in the guest
 nonkernel-rs compat-check ./app-debug.apk --json
 
+# Verify an APK/ZIP artifact: SHA-256, CRC, markers, native ELFs, and Wine assets
+nonkernel-rs artifact-audit ./app-debug.apk --json
+# Add --skip-crc for a faster metadata-only audit
+
 ```bash
 # Boot Debian 13, or any Docker Hub / OCI image (--image)
 nonkernel-rs exec --distro debian --mem 384 -- uname -a

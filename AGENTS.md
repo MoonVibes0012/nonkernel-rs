@@ -42,7 +42,7 @@ cd bindings/python && NONKERNEL_RS_TLS_INSECURE=1 uv run --frozen pytest -q
 ```
 
 Every CLI subcommand (`fetch`, `images`, `exec`, `install-diagnose`,
-`compat-check`, `shell`, `serve`, `mcp`, `wrap-mcp`, `audit-pkg`, `bench`,
+`compat-check`, `artifact-audit`, `shell`, `serve`, `mcp`, `wrap-mcp`, `audit-pkg`, `bench`,
 `doctor`, `lab`, `replay`) has a headless
 verification row in `examples/SANDBOX_NOTES.md`; the Rust suite and the Python
 wheel/pytest suite are the required gates before pushing.

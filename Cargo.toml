@@ -40,6 +40,7 @@ wasm-encoder = { version = "0.254.2", default-features = false, features = ["std
 wasmparser = { version = "0.254.2", default-features = false, features = ["std"] }
 wasmtime = { version = "48.0.10", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "std", "threads"] }
 webpki-roots = "0.26"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
