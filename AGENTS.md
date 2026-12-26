@@ -29,10 +29,16 @@ This repository is dual-licensed MIT OR Apache-2.0. Do **not** commit `unkernel.
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
+# Reproducible headless gate (add --fetch on a fresh cache and --smoke to boot):
+scripts/verify-sandbox.sh --proxy --smoke
+
+# Manual equivalent:
 # Behind a TLS-intercepting proxy whose CA webpki-roots does not trust:
 # UNKERNEL_RS_TLS_INSECURE=1 cargo run --release -- fetch
-cargo test --release
-cargo run --release -- exec -- uname -a
+# The same override is required for live OCI integration tests:
+UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2
+cargo run --release -- exec --offline -- uname -a
+cd bindings/python && UNKERNEL_RS_TLS_INSECURE=1 uv run --frozen pytest -q
 ```
 
 Every CLI subcommand (`fetch`, `images`, `exec`, `shell`, `serve`, `mcp`,

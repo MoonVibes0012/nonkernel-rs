@@ -36,23 +36,44 @@ kernel/rootfs across restarts.
 
 ## Local verification on this headless x86_64 VM
 
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
-  `cargo build --release --locked` green on this VM (Rust 1.100, x86_64, 2 vCPU).
-- `cargo test --release --locked`: 142 library unit tests + 43 VM integration
-  tests + 7 supporting Rust tests, 0 failed (SMP JIT, OCI Alpine import,
+The reproducible gate is:
+
+```bash
+scripts/verify-sandbox.sh --proxy --fetch --smoke
+```
+
+`--proxy` sets `UNKERNEL_RS_TLS_INSECURE=1` for the TLS-intercepting sandbox
+network; `--fetch` downloads pinned artifacts; `--smoke` boots the cached
+guest. Artifact SHA-256 and OCI digest verification remain enforced.
+
+- `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`,
+  and `cargo check --locked --all-targets` green on this VM
+  (Rust 1.100.1, x86_64, 2 vCPU, 4 GiB RAM).
+- `UNKERNEL_RS_TLS_INSECURE=1 cargo test --release --locked -- --test-threads=2`:
+  147 library unit tests + 6 binary unit tests + 1 custom-network integration
+  test + 44 VM integration tests + 1 virtual-switch integration test,
+  0 failed (SMP JIT, OCI Alpine import,
   mitm/sinkhole TLS, VMI, RAM snapshots, `serve` sandbox handshake).
+- Without `UNKERNEL_RS_TLS_INSECURE=1`, the only live-network failure observed
+  was `oci_image_import_runs_alpine_without_docker`: the Docker Hub TLS
+  handshake failed with `UnknownIssuer` because this sandbox terminates TLS.
+  The test passes when the same proxy override used by `fetch` is set. The
+  override only relaxes certificate-hostname verification; artifact SHA-256
+  pins and OCI layer digest verification remain enforced.
 - Fetch behind the TLS-intercepting proxy: `UNKERNEL_RS_TLS_INSECURE=1 cargo run
   --release -- fetch`; every downloaded artifact is still rejected unless its
   pinned SHA-256 matches. Without this flag the proxy CA is not trusted by
   rustls/webpki-roots and the download fails at TLS setup.
-- Python SDK (`bindings/python`): a local venv with `maturin 1.17 develop
-  --release` builds and installs the `cp39-abi3` extension;
-  `pytest bindings/python/tests` → 14 passed in ~37 s (exec/shell/env/stdin,
-  COW workspace branching, VMI TLS audit, freeze-on-ask approvals, inbound
-  port forward, snapshot round-trip, MCP stdio, RAM checkpoint, egress policy).
+- Python SDK (`bindings/python`): `uv run --frozen pytest -q` builds the
+  editable `cp39-abi3` extension and runs 14 tests in ~37 s. The lockfile now
+  includes the pytest dev dependency group and matches package version
+  `0.15.0`; the previous minimal lockfile still advertised `0.14.0` and did
+  not declare pytest.
 - Smoke run: `exec --offline -- uname -a` reports the emulated aarch64 Alpine
   guest (`Linux unkernel 7.3.4+ ... aarch64`); `doctor --json` reports
-  `kvm_present:false`, `cache_writable:true`, `warning_count:0`.
+  `kvm_present:false`, `cache_writable:true`, `toolchain` with cargo/rustc/
+  python3/uv available, and one warning until the distro image is fetched.
+  After `fetch`, the cached Alpine image is present and the warning count is 0.
 
 ### CLI command matrix (headless, this VM)
 
