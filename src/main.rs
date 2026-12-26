@@ -1498,11 +1498,7 @@ fn package_install_script(family: &str, packages: &[String]) -> String {
     script
 }
 
-fn run_package_install(
-    vm: &Vm,
-    install: &PackageInstall,
-    packages: &[String],
-) -> Result<()> {
+fn run_package_install(vm: &Vm, install: &PackageInstall, packages: &[String]) -> Result<()> {
     let mut opts = ExecOptions::shell(package_install_script(install.family, packages));
     if install.family == "debian" {
         opts.env
@@ -1544,18 +1540,12 @@ fn builtin_diagnostic_commands() -> Vec<(&'static str, &'static str)> {
             "memory",
             "free -m 2>/dev/null || cat /proc/meminfo 2>/dev/null",
         ),
-        (
-            "disk",
-            "df -h 2>/dev/null || cat /proc/mounts 2>/dev/null",
-        ),
+        ("disk", "df -h 2>/dev/null || cat /proc/mounts 2>/dev/null"),
         (
             "network",
             "ip addr 2>/dev/null || ifconfig 2>/dev/null || cat /proc/net/dev 2>/dev/null",
         ),
-        (
-            "app-log",
-            "tail -n 200 \"$APP_LOG\" 2>/dev/null || true",
-        ),
+        ("app-log", "tail -n 200 \"$APP_LOG\" 2>/dev/null || true"),
     ]
 }
 
@@ -1796,7 +1786,9 @@ exit "$FINAL_EXIT"
         .replace("__APP_CMD__", &shell_quote(app))
         .replace(
             "__READY_CMD__",
-            &ready_cmd.map(shell_quote).unwrap_or_else(|| "''".to_string()),
+            &ready_cmd
+                .map(shell_quote)
+                .unwrap_or_else(|| "''".to_string()),
         )
         .replace("__STARTUP_DELAY_MS__", &startup_delay_ms.to_string())
         .replace(
@@ -2038,7 +2030,8 @@ fn classify_artifact(path: &std::path::Path, head: &[u8]) -> ArtifactCompatibili
         architecture: None,
         runnable_in_guest: None,
         reason: "Format artifact tidak dapat diidentifikasi dari header awal.".into(),
-        recommendation: "Periksa file secara manual atau berikan artifact ELF/PE/APK yang valid.".into(),
+        recommendation: "Periksa file secara manual atau berikan artifact ELF/PE/APK yang valid."
+            .into(),
     }
 }
 
@@ -4078,17 +4071,8 @@ mod tests {
 
     #[test]
     fn install_diagnose_script_can_omit_builtin_checks() {
-        let script = build_install_diagnose_script(
-            "true",
-            &[],
-            None,
-            0,
-            1_000,
-            1_000,
-            1_000,
-            true,
-            false,
-        );
+        let script =
+            build_install_diagnose_script("true", &[], None, 0, 1_000, 1_000, 1_000, true, false);
 
         assert!(!script.contains("run_diagnostic 'system'"));
         assert!(!script.contains("run_diagnostic 'processes'"));
