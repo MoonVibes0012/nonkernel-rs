@@ -1097,7 +1097,7 @@ impl PyVm {
     }
 
     /// Execute a command `[program, *args]` inside the guest VM.
-    #[pyo3(signature = (cmd, *, cwd=None, user=None, env=None, stdin=None, timeout_ms=30_000))]
+    #[pyo3(signature = (cmd, *, cwd=None, user=None, env=None, stdin=None, timeout_ms=30_000, max_output_bytes=None))]
     #[allow(clippy::too_many_arguments)]
     fn exec(
         &self,
@@ -1108,6 +1108,7 @@ impl PyVm {
         env: Option<BTreeMap<String, String>>,
         stdin: Option<Vec<u8>>,
         timeout_ms: Option<u64>,
+        max_output_bytes: Option<u64>,
     ) -> PyResult<PyExecResult> {
         if cmd.is_empty() {
             return Err(PyValueError::new_err(
@@ -1122,13 +1123,21 @@ impl PyVm {
         }
         opts.stdin = stdin;
         opts.timeout_ms = timeout_ms.filter(|ms| *ms > 0);
+        if let Some(limit) = max_output_bytes {
+            if limit == 0 {
+                return Err(PyValueError::new_err(
+                    "max_output_bytes must be greater than 0",
+                ));
+            }
+            opts.max_buffer_bytes = Some(limit as usize);
+        }
 
         let res = py.detach(|| self.with_vm(|vm| vm.exec(&opts).map_err(to_py_err)))?;
         Ok(PyExecResult { inner: res })
     }
 
     /// Convenience helper to execute a shell command via `sh -c <command>`.
-    #[pyo3(signature = (command, *, cwd=None, user=None, env=None, stdin=None, timeout_ms=30_000))]
+    #[pyo3(signature = (command, *, cwd=None, user=None, env=None, stdin=None, timeout_ms=30_000, max_output_bytes=None))]
     #[allow(clippy::too_many_arguments)]
     fn shell(
         &self,
@@ -1139,6 +1148,7 @@ impl PyVm {
         env: Option<BTreeMap<String, String>>,
         stdin: Option<Vec<u8>>,
         timeout_ms: Option<u64>,
+        max_output_bytes: Option<u64>,
     ) -> PyResult<PyExecResult> {
         self.exec(
             py,
@@ -1148,6 +1158,7 @@ impl PyVm {
             env,
             stdin,
             timeout_ms,
+            max_output_bytes,
         )
     }
 

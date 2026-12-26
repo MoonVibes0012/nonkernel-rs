@@ -464,6 +464,10 @@ enum Commands {
         #[arg(long, default_value_t = 30_000)]
         timeout_ms: u64,
 
+        /// Maximum combined stdout/stderr bytes retained for one command
+        #[arg(long, default_value_t = 64 * 1024 * 1024)]
+        max_output_bytes: usize,
+
         /// Pipe host stdin into the guest command
         #[arg(long)]
         stdin: bool,
@@ -728,6 +732,8 @@ struct ServeRequest {
     input: Option<String>,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    max_output_bytes: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -747,6 +753,19 @@ struct ServeResponse {
     checkpoint_step: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ram_bytes: Option<u64>,
+}
+
+fn serve_error(id: Option<serde_json::Value>, message: impl Into<String>) -> ServeResponse {
+    ServeResponse {
+        id,
+        stdout: None,
+        stderr: None,
+        exit_code: None,
+        signal: None,
+        error: Some(message.into()),
+        checkpoint_step: None,
+        ram_bytes: None,
+    }
 }
 
 fn main() -> ExitCode {
@@ -770,6 +789,7 @@ fn run() -> Result<i32> {
             cwd,
             env,
             timeout_ms,
+            max_output_bytes,
             stdin,
             json,
             show_diff,
@@ -777,7 +797,18 @@ fn run() -> Result<i32> {
             packages,
             cmd,
         } => cmd_exec(
-            vm, user, cwd, env, timeout_ms, stdin, json, show_diff, commit_cow, packages, cmd,
+            vm,
+            user,
+            cwd,
+            env,
+            timeout_ms,
+            max_output_bytes,
+            stdin,
+            json,
+            show_diff,
+            commit_cow,
+            packages,
+            cmd,
         ),
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
@@ -1055,6 +1086,13 @@ fn exec_timeout_ms(timeout_ms: u64) -> Option<u64> {
     (timeout_ms > 0).then_some(timeout_ms)
 }
 
+fn validate_output_limit(max_output_bytes: usize) -> Result<usize> {
+    if max_output_bytes == 0 {
+        bail!("--max-output-bytes must be greater than 0");
+    }
+    Ok(max_output_bytes)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cmd_exec(
     vm_args: CommonVmArgs,
@@ -1062,6 +1100,7 @@ fn cmd_exec(
     cwd: Option<String>,
     env_pairs: Vec<String>,
     timeout_ms: u64,
+    max_output_bytes: usize,
     read_stdin: bool,
     json: bool,
     show_diff: bool,
@@ -1176,6 +1215,7 @@ fn cmd_exec(
     exec_opts.env = env;
     exec_opts.stdin = stdin_bytes;
     exec_opts.timeout_ms = exec_timeout_ms(timeout_ms);
+    exec_opts.max_buffer_bytes = Some(validate_output_limit(max_output_bytes)?);
 
     let exec_outcome = vm.exec(&exec_opts);
     let (res, exec_error) = match exec_outcome {
@@ -2044,6 +2084,15 @@ fn cmd_serve(vm_args: CommonVmArgs) -> Result<i32> {
         opts.env = req.env;
         opts.stdin = req.input.map(|s| s.into_bytes());
         opts.timeout_ms = req.timeout_ms.or(Some(30_000));
+        if let Some(limit) = req.max_output_bytes {
+            match validate_output_limit(limit) {
+                Ok(limit) => opts.max_buffer_bytes = Some(limit),
+                Err(error) => {
+                    write_json_line(&out, &serve_error(req.id.clone(), format!("{error:#}")))?;
+                    continue;
+                }
+            }
+        }
 
         workers.retain(|h| !h.is_finished());
         if workers.len() >= MAX_SERVE_WORKERS {
@@ -3317,6 +3366,12 @@ mod tests {
     fn zero_exec_timeout_means_unlimited() {
         assert_eq!(exec_timeout_ms(0), None);
         assert_eq!(exec_timeout_ms(30_000), Some(30_000));
+    }
+
+    #[test]
+    fn output_limit_must_be_positive() {
+        assert_eq!(validate_output_limit(1024).unwrap(), 1024);
+        assert!(validate_output_limit(0).is_err());
     }
 
     #[test]
