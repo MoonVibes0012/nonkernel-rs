@@ -1121,7 +1121,7 @@ impl PyVm {
             opts.env = e;
         }
         opts.stdin = stdin;
-        opts.timeout_ms = timeout_ms;
+        opts.timeout_ms = timeout_ms.filter(|ms| *ms > 0);
 
         let res = py.detach(|| self.with_vm(|vm| vm.exec(&opts).map_err(to_py_err)))?;
         Ok(PyExecResult { inner: res })

@@ -460,7 +460,7 @@ enum Commands {
         #[arg(short = 'e', long = "env")]
         env: Vec<String>,
 
-        /// Per-command timeout in milliseconds
+        /// Per-command timeout in milliseconds; 0 disables the command timeout
         #[arg(long, default_value_t = 30_000)]
         timeout_ms: u64,
 
@@ -1051,6 +1051,10 @@ fn command_available(name: &str) -> bool {
     })
 }
 
+fn exec_timeout_ms(timeout_ms: u64) -> Option<u64> {
+    (timeout_ms > 0).then_some(timeout_ms)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cmd_exec(
     vm_args: CommonVmArgs,
@@ -1171,7 +1175,7 @@ fn cmd_exec(
     exec_opts.cwd = cwd;
     exec_opts.env = env;
     exec_opts.stdin = stdin_bytes;
-    exec_opts.timeout_ms = Some(timeout_ms);
+    exec_opts.timeout_ms = exec_timeout_ms(timeout_ms);
 
     let exec_outcome = vm.exec(&exec_opts);
     let (res, exec_error) = match exec_outcome {
@@ -3307,6 +3311,12 @@ mod tests {
     #[test]
     fn missing_command_is_not_available() {
         assert!(!command_available("definitely-not-a-real-unkernel-command"));
+    }
+
+    #[test]
+    fn zero_exec_timeout_means_unlimited() {
+        assert_eq!(exec_timeout_ms(0), None);
+        assert_eq!(exec_timeout_ms(30_000), Some(30_000));
     }
 
     #[test]

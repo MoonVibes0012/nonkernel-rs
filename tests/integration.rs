@@ -2907,6 +2907,22 @@ fn airgapped_kwtty_connect_guest_tcp_reaches_guest_http_without_net() {
 }
 
 #[test]
+fn exec_without_command_timeout_allows_short_sleep() {
+    let vm = Vm::boot(test_vm_config()).expect("boot VM for unlimited exec timeout");
+    let mut opts = ExecOptions::shell("sleep 1; echo TIMEOUT_ZERO_OK");
+    opts.timeout_ms = None;
+
+    let res = vm.exec(&opts).expect("exec without command timeout");
+    assert_eq!(res.exit_code, Some(0), "stderr={}", res.stderr_lossy());
+    assert!(
+        res.stdout_lossy().contains("TIMEOUT_ZERO_OK"),
+        "unexpected stdout: {}",
+        res.stdout_lossy()
+    );
+    vm.shutdown();
+}
+
+#[test]
 fn vsock_listen_accepts_guest_connection() {
     let vm = Vm::boot(test_vm_config()).expect("boot VM for vsock_listen");
     let listener = vm.vsock_listen(5050);
