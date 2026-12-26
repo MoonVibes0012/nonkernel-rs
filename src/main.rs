@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand};
 use nonkernel_rs::cache::{
-    DEFAULT_UNKERNEL_VERSION, KernelCacheMode, default_cache_dir, list_cached_distro_images,
-    prepare_artifacts_for_cpus, tls_insecure_enabled,
+    DEFAULT_UNKERNEL_VERSION, KernelCacheMode, default_cache_dir, insecure_tls_config,
+    list_cached_distro_images, prepare_artifacts_for_cpus, tls_insecure_enabled,
 };
 use nonkernel_rs::{
     ApprovalDecision, AuditEvent, ExecOptions, MonitorConfig, MountSpec, NetConfig, RamSnapshot,
@@ -588,6 +588,12 @@ enum Commands {
         skip_crc: bool,
     },
 
+    /// List or download GitHub Actions artifacts for a workflow run
+    GithubArtifact {
+        #[command(subcommand)]
+        action: GithubArtifactAction,
+    },
+
     /// Boot Linux and attach an interactive PTY shell; when stdin is piped
     /// (no TTY, headless/CI) it bridges a guest `sh -s` and exits on EOF.
     Shell {
@@ -716,6 +722,45 @@ enum Commands {
 
         #[command(subcommand)]
         action: ReplayAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum GithubArtifactAction {
+    /// List artifacts for a workflow run
+    List {
+        /// GitHub repository in owner/repo form
+        repo: String,
+
+        /// GitHub Actions run ID
+        run_id: u64,
+
+        /// Emit structured JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Download one artifact as a ZIP file
+    Download {
+        /// GitHub repository in owner/repo form
+        repo: String,
+
+        /// GitHub Actions run ID
+        run_id: u64,
+
+        /// Artifact name or numeric artifact ID
+        artifact: String,
+
+        /// Output file path or directory
+        output: PathBuf,
+
+        /// Environment variable containing a GitHub token (default: GITHUB_TOKEN/GH_TOKEN)
+        #[arg(long)]
+        token_env: Option<String>,
+
+        /// Emit structured JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -943,6 +988,26 @@ fn run() -> Result<i32> {
             json,
             skip_crc,
         } => cmd_artifact_audit(&path, json, !skip_crc),
+        Commands::GithubArtifact { action } => match action {
+            GithubArtifactAction::List { repo, run_id, json } => {
+                cmd_github_artifact_list(&repo, run_id, json)
+            }
+            GithubArtifactAction::Download {
+                repo,
+                run_id,
+                artifact,
+                output,
+                token_env,
+                json,
+            } => cmd_github_artifact_download(
+                &repo,
+                run_id,
+                &artifact,
+                &output,
+                token_env.as_deref(),
+                json,
+            ),
+        },
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
         Commands::Mcp { vm, snapshot_dir } => {
@@ -2390,6 +2455,187 @@ fn cmd_artifact_audit(path: &str, json: bool, verify_crc: bool) -> Result<i32> {
     }
 
     Ok(if report.errors.is_empty() { 0 } else { 1 })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GitHubArtifact {
+    id: u64,
+    name: String,
+    size_in_bytes: u64,
+    archive_download_url: String,
+    expired: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct GitHubArtifactList {
+    artifacts: Vec<GitHubArtifact>,
+}
+
+fn github_token(token_env: Option<&str>) -> Option<String> {
+    if let Some(name) = token_env {
+        return std::env::var(name).ok();
+    }
+    ["GITHUB_TOKEN", "GH_TOKEN"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok())
+}
+
+fn validate_github_repo(repo: &str) -> Result<()> {
+    let mut parts = repo.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(name), None)
+            if !owner.is_empty() && !name.is_empty() && !name.contains('/') =>
+        {
+            Ok(())
+        }
+        _ => bail!("GitHub repo must be in owner/repo form, got {repo:?}"),
+    }
+}
+
+fn github_get(url: &str, token: Option<&str>) -> Result<ureq::Response> {
+    let mut agent_builder = ureq::AgentBuilder::new().user_agent("nonkernel-rs");
+    if tls_insecure_enabled()
+        && let Some(tls_config) = insecure_tls_config()?
+    {
+        agent_builder = agent_builder.tls_config(tls_config);
+    }
+    let agent = agent_builder.build();
+
+    let mut request = agent
+        .get(url)
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "nonkernel-rs");
+    if let Some(token) = token {
+        request = request.set("Authorization", &format!("Bearer {token}"));
+    }
+    request.call().map_err(|error| {
+        wasmtime::Error::msg(format!(
+            "GitHub API request failed: {error}. For a private repository, set GITHUB_TOKEN or GH_TOKEN."
+        ))
+    })
+}
+
+fn list_github_artifacts(
+    repo: &str,
+    run_id: u64,
+    token: Option<&str>,
+) -> Result<Vec<GitHubArtifact>> {
+    validate_github_repo(repo)?;
+    let url =
+        format!("https://api.github.com/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100");
+    let response = github_get(&url, token)?;
+    let body = response.into_string()?;
+    let parsed: GitHubArtifactList = serde_json::from_str(&body)?;
+    Ok(parsed.artifacts)
+}
+
+fn select_github_artifact<'a>(
+    artifacts: &'a [GitHubArtifact],
+    selector: &str,
+) -> Result<&'a GitHubArtifact> {
+    if let Ok(id) = selector.parse::<u64>()
+        && let Some(artifact) = artifacts.iter().find(|item| item.id == id)
+    {
+        if artifact.expired {
+            bail!("artifact {id} is expired");
+        }
+        return Ok(artifact);
+    }
+
+    let matching: Vec<&GitHubArtifact> = artifacts
+        .iter()
+        .filter(|item| item.name == selector && !item.expired)
+        .collect();
+    if let Some(artifact) = matching.first().copied() {
+        return Ok(artifact);
+    }
+
+    if let Some(expired) = artifacts.iter().find(|item| item.name == selector) {
+        bail!("artifact {:?} is expired", expired.name);
+    }
+
+    let available = artifacts
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    bail!("artifact {selector:?} not found. Available: {available}")
+}
+
+fn cmd_github_artifact_list(repo: &str, run_id: u64, json: bool) -> Result<i32> {
+    let token = github_token(None);
+    let artifacts = list_github_artifacts(repo, run_id, token.as_deref())?;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&artifacts)?);
+    } else if artifacts.is_empty() {
+        println!("no artifacts for {repo} run {run_id}");
+    } else {
+        for artifact in artifacts {
+            println!(
+                "{}\t{}\t{} bytes\t{}",
+                artifact.id,
+                artifact.name,
+                artifact.size_in_bytes,
+                if artifact.expired {
+                    "expired"
+                } else {
+                    "available"
+                }
+            );
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_github_artifact_download(
+    repo: &str,
+    run_id: u64,
+    selector: &str,
+    output: &std::path::Path,
+    token_env: Option<&str>,
+    json: bool,
+) -> Result<i32> {
+    let token = github_token(token_env);
+    let artifacts = list_github_artifacts(repo, run_id, token.as_deref())?;
+    let artifact = select_github_artifact(&artifacts, selector)?;
+
+    let output_path = if output.is_dir() {
+        output.join(format!("{}.zip", artifact.name))
+    } else {
+        output.to_path_buf()
+    };
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let response = github_get(&artifact.archive_download_url, token.as_deref())?;
+    let mut reader = response.into_reader();
+    let mut file = std::fs::File::create(&output_path)?;
+    let bytes = io::copy(&mut reader, &mut file)?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "repo": repo,
+                "run_id": run_id,
+                "artifact_id": artifact.id,
+                "name": artifact.name,
+                "size_bytes": artifact.size_in_bytes,
+                "downloaded_bytes": bytes,
+                "path": output_path.to_string_lossy(),
+            })
+        );
+    } else {
+        println!(
+            "downloaded {} ({} bytes) to {}",
+            artifact.name,
+            bytes,
+            output_path.display()
+        );
+    }
+    Ok(0)
 }
 
 struct RawModeGuard {
@@ -4531,6 +4777,40 @@ NONKERNEL_DIAG_REPORT_END"#;
                 .iter()
                 .any(|w| w.contains("libwineserver.so"))
         );
+    }
+
+    #[test]
+    fn github_artifact_selector_prefers_id_and_skips_expired() {
+        let artifacts = vec![
+            GitHubArtifact {
+                id: 1,
+                name: "old.zip".into(),
+                size_in_bytes: 1,
+                archive_download_url: "https://example.test/1".into(),
+                expired: true,
+            },
+            GitHubArtifact {
+                id: 2,
+                name: "app.zip".into(),
+                size_in_bytes: 2,
+                archive_download_url: "https://example.test/2".into(),
+                expired: false,
+            },
+            GitHubArtifact {
+                id: 3,
+                name: "app.zip".into(),
+                size_in_bytes: 3,
+                archive_download_url: "https://example.test/3".into(),
+                expired: false,
+            },
+        ];
+
+        assert!(select_github_artifact(&artifacts, "2").is_ok());
+        assert_eq!(select_github_artifact(&artifacts, "app.zip").unwrap().id, 2);
+        assert!(select_github_artifact(&artifacts, "1").is_err());
+        assert!(select_github_artifact(&artifacts, "missing.zip").is_err());
+        assert!(validate_github_repo("MoonVibes0012/ExeStart").is_ok());
+        assert!(validate_github_repo("MoonVibes0012").is_err());
     }
 
     #[test]

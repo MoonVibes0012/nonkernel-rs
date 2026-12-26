@@ -4,6 +4,7 @@ Notable changes to `nonkernel-rs`. Full commit history and compare links are ava
 
 ## [Unreleased]
 
+- **`github-artifact` download workflow:** New `github-artifact list <repo> <run-id>` and `github-artifact download <repo> <run-id> <artifact> <output>` commands list and stream GitHub Actions artifacts. Tokens are read from `GITHUB_TOKEN`, `GH_TOKEN`, or `--token-env`; the sandbox TLS opt-in (`NONKERNEL_RS_TLS_INSECURE=1`) is reused for TLS-intercepting proxies. Downloaded ZIPs can be passed directly to `artifact-audit` after extraction.
 - **`artifact-audit` APK verification:** New `artifact-audit <path> [--json] [--skip-crc]` command verifies SHA-256, ZIP CRC/decompression, required APK markers, AArch64/Bionic native libraries, and ExeStart Wine/Box64/JNI assets. It emits structured JSON and exits nonzero when CRC or required APK markers fail. The implementation uses pure-Rust ZIP/SHA-256 parsing and does not require `aapt`, `unzip`, or Android SDK tools, so it remains usable in the headless sandbox.
 - **`compat-check` artifact classifier:** New `compat-check <path> [--json]` command identifies Android APKs, Android/Bionic ELFs, Windows PEs, and Linux AArch64 ELFs. It reports whether the artifact can run in the Linux guest and gives a concrete recommendation when the artifact requires Android or Windows/Wine. This makes the ExeStart/Wine/Box64 incompatibility explicit before attempting a boot or package install.
 - **Dependency hygiene:** Updated `serde`, `serde_core`, and `serde_derive` from yanked `1.0.229` to `1.0.230`.

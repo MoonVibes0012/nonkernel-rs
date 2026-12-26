@@ -263,6 +263,15 @@ nonkernel-rs compat-check ./app-debug.apk --json
 nonkernel-rs artifact-audit ./app-debug.apk --json
 # Add --skip-crc for a faster metadata-only audit
 
+# List/download GitHub Actions artifacts, then audit the downloaded APK
+export GITHUB_TOKEN=...
+nonkernel-rs github-artifact list MoonVibes0012/ExeStart 51983144728
+nonkernel-rs github-artifact download MoonVibes0012/ExeStart 51983144728 \
+  exestart-debug-apk-with-wine ./artifacts --json
+unzip -q ./artifacts/exestart-debug-apk-with-wine.zip -d ./artifacts/extracted
+nonkernel-rs artifact-audit \
+  ./artifacts/extracted/app/build/outputs/apk/debug/app-debug.apk --json
+
 ```bash
 # Boot Debian 13, or any Docker Hub / OCI image (--image)
 nonkernel-rs exec --distro debian --mem 384 -- uname -a
