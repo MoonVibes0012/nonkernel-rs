@@ -4,6 +4,7 @@ Notable changes to `nonkernel-rs`. Full commit history and compare links are ava
 
 ## [Unreleased]
 
+- **Configurable exec output cap:** `exec --max-output-bytes`, the NDJSON `serve` request field `max_output_bytes`, MCP `max_output_bytes`, and the Python SDK `max_output_bytes` now let callers bound retained combined stdout/stderr. The CLI default remains 64 MiB; MCP caps explicit values at 256 MiB, and zero is rejected as an invalid limit.
 - **Unlimited guest command timeout:** `exec --timeout-ms 0`, MCP `timeout_ms: 0`, and the Python SDK `timeout_ms=0` now disable the command execution deadline while retaining a bounded 30-second guest connection setup. Positive values remain capped for MCP and preserve the existing default of 30 seconds.
 - **Project rename to `nonkernel-rs`:** Renamed the Rust crate/binary, Python package/module, MCP entry point, environment-variable prefix, cache directory, repository URLs, and documentation references. Pinned upstream kernel artifacts and ABI symbols such as `unkernel.wasm`, `unkernel.kernel.smp.kwpatch`, and the `unkernel` Wasm import namespace remain unchanged so fetch, SHA-256 verification, and guest compatibility stay intact.
 - **CI cleanup:** Removed the redundant generic Rust workflow; the canonical `CI` workflow already caches and fetches pinned runtime artifacts, runs formatting/Clippy, and executes the locked Rust suite.

@@ -2923,6 +2923,22 @@ fn exec_without_command_timeout_allows_short_sleep() {
 }
 
 #[test]
+fn exec_output_limit_aborts_when_exceeded() {
+    let vm = Vm::boot(test_vm_config()).expect("boot VM for output limit");
+    let mut opts = ExecOptions::shell("printf '0123456789'");
+    opts.max_buffer_bytes = Some(4);
+
+    let error = vm
+        .exec(&opts)
+        .expect_err("output larger than the configured limit should fail");
+    assert!(
+        error.to_string().contains("exceeded max_buffer_bytes"),
+        "unexpected error: {error}"
+    );
+    vm.shutdown();
+}
+
+#[test]
 fn vsock_listen_accepts_guest_connection() {
     let vm = Vm::boot(test_vm_config()).expect("boot VM for vsock_listen");
     let listener = vm.vsock_listen(5050);

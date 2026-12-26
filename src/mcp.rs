@@ -22,6 +22,7 @@ use wasmtime::{Result, bail, format_err};
 const MAX_AUDIT_RING: usize = 200;
 const MAX_MCP_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MCP_TIMEOUT_MS: u64 = 300_000;
+const MAX_MCP_OUTPUT_BYTES: usize = 256 << 20;
 const MAX_MCP_SNAPSHOTS: usize = 64;
 const MAX_MCP_RAM_SNAPSHOTS: usize = 8;
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
@@ -75,6 +76,16 @@ fn clamp_timeout_ms(ms: u64) -> u64 {
 
 fn timeout_ms_option(ms: u64) -> Option<u64> {
     (ms > 0).then(|| clamp_timeout_ms(ms))
+}
+
+fn output_limit_option(args: &Value) -> Result<Option<usize>> {
+    let Some(bytes) = args.get("max_output_bytes").and_then(Value::as_u64) else {
+        return Ok(None);
+    };
+    if bytes == 0 {
+        bail!("max_output_bytes must be greater than 0");
+    }
+    Ok(Some((bytes as usize).min(MAX_MCP_OUTPUT_BYTES)))
 }
 
 struct SnapshotStore {
@@ -321,7 +332,8 @@ fn tool_definitions() -> Value {
                     "cwd": { "type": "string", "description": "Optional working directory inside the guest" },
                     "user": { "type": "string", "description": "Optional guest user (e.g. 'root')" },
                     "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional environment variables" },
-                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000; 0 disables the command timeout)" }
+                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000; 0 disables the command timeout)" },
+                    "max_output_bytes": { "type": "integer", "description": "Maximum combined stdout/stderr bytes retained for the command (default 67108864; MCP caps at 268435456)" }
                 },
                 "required": ["command"]
             }
@@ -371,7 +383,8 @@ fn tool_definitions() -> Value {
                     "command": { "type": "string", "description": "Shell command to test inside the forked branch VM" },
                     "cwd": { "type": "string", "description": "Optional working directory inside the branch guest" },
                     "user": { "type": "string", "description": "Optional guest user (e.g. 'root')" },
-                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000; 0 disables the command timeout)" }
+                    "timeout_ms": { "type": "integer", "description": "Command timeout in milliseconds (default 30000; 0 disables the command timeout)" },
+                    "max_output_bytes": { "type": "integer", "description": "Maximum combined stdout/stderr bytes retained for the command (default 67108864; MCP caps at 268435456)" }
                 },
                 "required": ["snapshot", "command"]
             }
@@ -472,6 +485,7 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
             if let Some(t) = args.get("timeout_ms").and_then(|v| v.as_u64()) {
                 opts.timeout_ms = timeout_ms_option(t);
             }
+            opts.max_buffer_bytes = output_limit_option(args)?;
             if let Some(env_obj) = args.get("env").and_then(|v| v.as_object()) {
                 let mut env = BTreeMap::new();
                 for (k, v) in env_obj {
@@ -585,6 +599,7 @@ fn call_tool(state: &mut McpState, name: &str, args: &Value) -> Result<Value> {
             if let Some(t) = args.get("timeout_ms").and_then(|v| v.as_u64()) {
                 opts.timeout_ms = timeout_ms_option(t);
             }
+            opts.max_buffer_bytes = output_limit_option(args)?;
             let branch = snap.boot_with_runtime_policy(&state.base_cfg, &state.store.path)?;
             let res = branch.exec(&opts)?;
             let diffs: Vec<WorkspaceDiff> = branch.diff_all_workspaces();
@@ -1010,6 +1025,20 @@ mod tests {
         assert_eq!(timeout_ms_option(0), None);
         assert_eq!(timeout_ms_option(30_000), Some(30_000));
         assert_eq!(timeout_ms_option(u64::MAX), Some(MAX_MCP_TIMEOUT_MS));
+    }
+
+    #[test]
+    fn output_limit_is_validated_and_capped() {
+        assert_eq!(output_limit_option(&json!({})).unwrap(), None);
+        assert_eq!(
+            output_limit_option(&json!({"max_output_bytes": 1024})).unwrap(),
+            Some(1024)
+        );
+        assert_eq!(
+            output_limit_option(&json!({"max_output_bytes": u64::MAX})).unwrap(),
+            Some(MAX_MCP_OUTPUT_BYTES)
+        );
+        assert!(output_limit_option(&json!({"max_output_bytes": 0})).is_err());
     }
 
     #[test]
