@@ -32,7 +32,7 @@ fn user_key() -> io::Result<hmac::Key> {
     let home = std::env::home_dir()
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("user home unavailable"))?;
-    let dir = home.join(".unkernel-rs");
+    let dir = home.join(".nonkernel-rs");
     let uid = unsafe { libc::geteuid() }; // geteuid has no preconditions.
     let meta = fs::metadata(&home)?;
     if meta.uid() != uid || meta.mode() & 0o022 != 0 {

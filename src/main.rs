@@ -1,4 +1,13 @@
 use clap::{Args, Parser, Subcommand};
+use nonkernel_rs::cache::{
+    DEFAULT_UNKERNEL_VERSION, KernelCacheMode, default_cache_dir, list_cached_distro_images,
+    prepare_artifacts_for_cpus, tls_insecure_enabled,
+};
+use nonkernel_rs::{
+    ApprovalDecision, AuditEvent, ExecOptions, MonitorConfig, MountSpec, NetConfig, RamSnapshot,
+    RestoreOptions, StepMeta, SwitchAttachment, TimelineConfig, TimelineRecorder, VirtualSwitch,
+    Vm, VmConfig, VmSnapshot, open_audit_file, peak_rss_mib, terminal_approval_callback,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -7,15 +16,6 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use unkernel_rs::cache::{
-    DEFAULT_UNKERNEL_VERSION, KernelCacheMode, default_cache_dir, list_cached_distro_images,
-    prepare_artifacts_for_cpus, tls_insecure_enabled,
-};
-use unkernel_rs::{
-    ApprovalDecision, AuditEvent, ExecOptions, MonitorConfig, MountSpec, NetConfig, RamSnapshot,
-    RestoreOptions, StepMeta, SwitchAttachment, TimelineConfig, TimelineRecorder, VirtualSwitch,
-    Vm, VmConfig, VmSnapshot, open_audit_file, peak_rss_mib, terminal_approval_callback,
-};
 use wasmtime::{Config, Engine, Result, bail};
 
 const MAX_STDIN_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -68,7 +68,7 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "unkernel-rs",
+    name = "nonkernel-rs",
     version,
     about = "Native Rust + Wasmtime Linux sandbox powered by unkernel (zero Node, zero JSPI, zero KVM)"
 )]
@@ -84,7 +84,7 @@ struct CommonVmArgs {
     mem: u32,
 
     /// Guest virtual CPUs (1..=16)
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=i64::from(unkernel_rs::host::MAX_VCPUS)))]
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=i64::from(nonkernel_rs::host::MAX_VCPUS)))]
     cpus: u32,
 
     /// Distro image name to boot (e.g. "alpine", "debian", or "none")
@@ -103,7 +103,7 @@ struct CommonVmArgs {
     #[arg(long)]
     bundle: Option<PathBuf>,
 
-    /// Override the unkernel-rs artifact cache directory
+    /// Override the nonkernel-rs artifact cache directory
     #[arg(long)]
     cache_dir: Option<PathBuf>,
 
@@ -246,7 +246,7 @@ struct CommonVmArgs {
     timeline: Option<PathBuf>,
 
     /// Maximum number of live .ukram snapshots retained in --timeline (oldest pruned first)
-    #[arg(long, default_value_t = unkernel_rs::timeline::DEFAULT_MAX_STEPS)]
+    #[arg(long, default_value_t = nonkernel_rs::timeline::DEFAULT_MAX_STEPS)]
     timeline_max_steps: usize,
 
     /// Maximum disk usage (MiB) for .ukram snapshots retained in --timeline
@@ -302,14 +302,14 @@ impl CommonVmArgs {
                         let _ = writeln!(guard, "{line}");
                         let _ = guard.flush();
                     }
-                }) as unkernel_rs::AuditCallback)
+                }) as nonkernel_rs::AuditCallback)
             } else {
                 None
             };
             (cb, None)
         } else {
-            let audit_cb: Option<unkernel_rs::AuditCallback> = {
-                let inner: Option<unkernel_rs::AuditCallback> = if self.audit {
+            let audit_cb: Option<nonkernel_rs::AuditCallback> = {
+                let inner: Option<nonkernel_rs::AuditCallback> = if self.audit {
                     Some(Arc::new(|ev: AuditEvent| {
                         if let Ok(line) = serde_json::to_string(&ev) {
                             let mut err = io::stderr().lock();
@@ -348,14 +348,14 @@ impl CommonVmArgs {
         let mut port_forwards = Vec::new();
         for spec in &self.publish {
             port_forwards.push(
-                unkernel_rs::PortForward::parse(spec).map_err(|e| wasmtime::format_err!("{e}"))?,
+                nonkernel_rs::PortForward::parse(spec).map_err(|e| wasmtime::format_err!("{e}"))?,
             );
         }
 
         let mut secret_bindings = Vec::with_capacity(self.secrets.len());
         for spec in &self.secrets {
             secret_bindings.push(
-                unkernel_rs::parse_secret_spec(spec).map_err(|e| wasmtime::format_err!("{e}"))?,
+                nonkernel_rs::parse_secret_spec(spec).map_err(|e| wasmtime::format_err!("{e}"))?,
             );
         }
 
@@ -438,7 +438,7 @@ enum Commands {
 
     /// List locally cached distro images
     Images {
-        /// Override the unkernel-rs artifact cache directory
+        /// Override the nonkernel-rs artifact cache directory
         #[arg(long)]
         cache_dir: Option<PathBuf>,
     },
@@ -753,7 +753,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
         Err(e) => {
-            eprintln!("unkernel-rs error: {e:#}");
+            eprintln!("nonkernel-rs error: {e:#}");
             ExitCode::from(1)
         }
     }
@@ -783,7 +783,7 @@ fn run() -> Result<i32> {
         Commands::Serve { vm } => cmd_serve(vm),
         Commands::Mcp { vm, snapshot_dir } => {
             let cfg = vm.to_vm_config()?;
-            unkernel_rs::mcp::run_mcp_stdio_in(cfg, snapshot_dir)?;
+            nonkernel_rs::mcp::run_mcp_stdio_in(cfg, snapshot_dir)?;
             Ok(0)
         }
         Commands::WrapMcp {
@@ -931,7 +931,7 @@ fn cmd_doctor(json: bool) -> Result<i32> {
     }
     if distro_images.is_empty() {
         warnings.push(
-            "no cached distro image; run `unkernel-rs fetch` before the first `exec`".to_string(),
+            "no cached distro image; run `nonkernel-rs fetch` before the first `exec`".to_string(),
         );
     }
 
@@ -955,7 +955,7 @@ fn cmd_doctor(json: bool) -> Result<i32> {
             warnings.len(),
         );
     } else {
-        println!("unkernel-rs doctor {}", env!("CARGO_PKG_VERSION"));
+        println!("nonkernel-rs doctor {}", env!("CARGO_PKG_VERSION"));
         println!(
             "host: {} {} · cpus: {}{}",
             std::env::consts::OS,
@@ -999,8 +999,8 @@ fn cmd_doctor(json: bool) -> Result<i32> {
             if uv_available { "yes" } else { "no" }
         );
         println!(
-            "python: optional `pip install unkernel-rs` (entry `unkernel-mcp` / Python SDK); \
-             the `unkernel-rs` CLI comes from `cargo install unkernel-rs`."
+            "python: optional `pip install nonkernel-rs` (entry `nonkernel-mcp` / Python SDK); \
+             the `nonkernel-rs` CLI comes from `cargo install nonkernel-rs`."
         );
         if warnings.is_empty() {
             println!("verdict: READY");
@@ -1240,7 +1240,7 @@ fn cmd_exec(
                 })
             })
             .collect();
-        let input = unkernel_rs::report::ExecReportInput {
+        let input = nonkernel_rs::report::ExecReportInput {
             command: cmd.clone(),
             exit_code: res.as_ref().and_then(|r| r.exit_code),
             signal: res.as_ref().and_then(|r| r.signal),
@@ -1256,7 +1256,7 @@ fn cmd_exec(
             jit_stats: serde_json::to_value(&jit)?,
             workspace_diffs,
         };
-        Some(unkernel_rs::report::build_exec_report(&input))
+        Some(nonkernel_rs::report::build_exec_report(&input))
     } else {
         None
     };
@@ -1301,7 +1301,7 @@ fn cmd_exec(
                     let status = if committed { "committed" } else { "staged" };
                     let _ = writeln!(
                         err,
-                        "[unkernel-rs :cow {} ({})]: +{} ~{} -{}",
+                        "[nonkernel-rs :cow {} ({})]: +{} ~{} -{}",
                         d.guest_path,
                         status,
                         d.created.len(),
@@ -1324,7 +1324,7 @@ fn cmd_exec(
                         let old = base.as_deref().unwrap_or(&[]);
                         let new = staged.as_deref().unwrap_or(&[]);
                         if let Some(diff) =
-                            unkernel_rs::difflines::unified_text_diff(old, new, path, 3)
+                            nonkernel_rs::difflines::unified_text_diff(old, new, path, 3)
                         {
                             let _ = writeln!(err, "    diff {path}:");
                             for line in diff.lines() {
@@ -1338,8 +1338,12 @@ fn cmd_exec(
         }
         if let Some(report) = report {
             let mut err = io::stderr().lock();
-            let _ = writeln!(err, "=== unkernel-rs report ===");
-            let _ = writeln!(err, "{}", unkernel_rs::report::render_human_report(&report));
+            let _ = writeln!(err, "=== nonkernel-rs report ===");
+            let _ = writeln!(
+                err,
+                "{}",
+                nonkernel_rs::report::render_human_report(&report)
+            );
             let _ = err.flush();
         }
     }
@@ -1819,21 +1823,22 @@ fn cmd_serve(vm_args: CommonVmArgs) -> Result<i32> {
                             .and_then(|pa| rec.ram_snapshot_path(step_b).map(|pb| (pa, pb)))
                     };
                     match paths {
-                        Ok((path_a, path_b)) => match unkernel_rs::diff_ram_files(&path_a, &path_b)
-                        {
-                            Ok(report) => serde_json::json!({
-                                "id": req.id,
-                                "ok": true,
-                                "step_a": step_a,
-                                "step_b": step_b,
-                                "report": report,
-                            }),
-                            Err(e) => serde_json::json!({
-                                "id": req.id,
-                                "ok": false,
-                                "error": format!("{e:#}"),
-                            }),
-                        },
+                        Ok((path_a, path_b)) => {
+                            match nonkernel_rs::diff_ram_files(&path_a, &path_b) {
+                                Ok(report) => serde_json::json!({
+                                    "id": req.id,
+                                    "ok": true,
+                                    "step_a": step_a,
+                                    "step_b": step_b,
+                                    "report": report,
+                                }),
+                                Err(e) => serde_json::json!({
+                                    "id": req.id,
+                                    "ok": false,
+                                    "error": format!("{e:#}"),
+                                }),
+                            }
+                        }
                         Err(e) => serde_json::json!({
                             "id": req.id,
                             "ok": false,
@@ -2211,7 +2216,7 @@ fn cmd_bench(vm_args: CommonVmArgs, json: bool) -> Result<i32> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "=== unkernel-rs Benchmark (Alpine / Linux 7.3.4+ aarch64, {} MiB) ===",
+            "=== nonkernel-rs Benchmark (Alpine / Linux 7.3.4+ aarch64, {} MiB) ===",
             vm_args.mem
         );
         println!(
@@ -2396,7 +2401,7 @@ fn cmd_lab(
         );
     } else {
         eprintln!(
-            "[unkernel-rs lab] switch0 ready ({} nodes booted in {} ms{})",
+            "[nonkernel-rs lab] switch0 ready ({} nodes booted in {} ms{})",
             vms.len(),
             boot_ms,
             pcap_path
@@ -2429,7 +2434,7 @@ fn cmd_lab(
     } else {
         if !json_mode {
             eprintln!(
-                "[unkernel-rs lab] commands: exec <node> <cmd> | cut <node> | reconnect <node> | drop <node> <pct> | delay <node> <ms> | stats | macs | quit (or JSON lines)"
+                "[nonkernel-rs lab] commands: exec <node> <cmd> | cut <node> | reconnect <node> | drop <node> <pct> | delay <node> <ms> | stats | macs | quit (or JSON lines)"
             );
         }
         let stdin = io::stdin();
@@ -3046,7 +3051,7 @@ fn cmd_audit_pkg(
     if json_mode {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        println!("=== unkernel-rs audit-pkg scorecard ===");
+        println!("=== nonkernel-rs audit-pkg scorecard ===");
         println!("  Verdict:          {verdict}");
         println!("  Ecosystem:        {eco}");
         println!("  Exit code:        {exit_code:?}");
@@ -3234,7 +3239,7 @@ fn cmd_replay(dir: PathBuf, action: ReplayAction) -> Result<i32> {
         } => {
             let path_a = rec.ram_snapshot_path(step_a)?;
             let path_b = rec.ram_snapshot_path(step_b)?;
-            let report = unkernel_rs::diff_ram_files(&path_a, &path_b)?;
+            let report = nonkernel_rs::diff_ram_files(&path_a, &path_b)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
@@ -3307,7 +3312,7 @@ mod tests {
     #[test]
     fn publish_without_explicit_net_keeps_egress_denied() {
         let cli = Cli::parse_from([
-            "unkernel-rs",
+            "nonkernel-rs",
             "exec",
             "-p",
             "127.0.0.1:8080:80",
@@ -3326,7 +3331,7 @@ mod tests {
     #[test]
     fn publish_with_explicit_net_allows_outbound_egress() {
         let cli = Cli::parse_from([
-            "unkernel-rs",
+            "nonkernel-rs",
             "exec",
             "--net",
             "-p",
@@ -3410,7 +3415,7 @@ mod tests {
     #[test]
     fn parses_replay_diff_ram_and_serve_timeline_flags() {
         let cli = Cli::parse_from([
-            "unkernel-rs",
+            "nonkernel-rs",
             "replay",
             "/tmp/tl",
             "diff-ram",
@@ -3435,7 +3440,7 @@ mod tests {
         }
 
         let cli2 = Cli::parse_from([
-            "unkernel-rs",
+            "nonkernel-rs",
             "serve",
             "--timeline",
             "/tmp/tl",

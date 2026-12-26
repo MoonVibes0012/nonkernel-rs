@@ -4,7 +4,7 @@ Zero Docker, zero KVM, zero root — with Copy-on-Write branching,
 Freeze-on-Ask approvals, and Level-3 zero-MITM VMI TLS inspection.
 """
 
-from unkernel_rs._native import (
+from nonkernel_rs._native import (
     DEFAULT_UNKERNEL_VERSION,
     BootTimings,
     ExecResult,

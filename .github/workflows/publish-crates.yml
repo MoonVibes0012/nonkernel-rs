@@ -14,12 +14,12 @@ permissions: {}
 
 jobs:
   publish:
-    name: Publish unkernel-rs to crates.io
+    name: Publish nonkernel-rs to crates.io
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: crates-io
-      url: https://crates.io/crates/unkernel-rs
+      url: https://crates.io/crates/nonkernel-rs
     permissions:
       contents: read
       id-token: write # Exchange the job identity for a short-lived publishing credential.

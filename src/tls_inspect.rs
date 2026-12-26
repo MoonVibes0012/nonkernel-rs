@@ -1,4 +1,4 @@
-//! Host-side HTTPS forensic inspection for `unkernel-rs`.
+//! Host-side HTTPS forensic inspection for `nonkernel-rs`.
 //!
 //! Provides two complementary, pure-Rust decryption engines:
 //!
@@ -1424,10 +1424,10 @@ impl MitmCa {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         params
             .distinguished_name
-            .push(DnType::CommonName, "unkernel-rs Forensic Lab CA");
+            .push(DnType::CommonName, "nonkernel-rs Forensic Lab CA");
         params
             .distinguished_name
-            .push(DnType::OrganizationName, "unkernel-rs");
+            .push(DnType::OrganizationName, "nonkernel-rs");
         let ca_cert = params
             .self_signed(&ca_key)
             .map_err(|e| format_err!("self-sign MITM CA cert: {e}"))?;

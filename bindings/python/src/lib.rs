@@ -1,4 +1,4 @@
-//! Python bindings for `unkernel-rs` via PyO3 (`abi3-py39`).
+//! Python bindings for `nonkernel-rs` via PyO3 (`abi3-py39`).
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -8,7 +8,7 @@ use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use unkernel_rs::{
+use nonkernel_rs::{
     ApprovalDecision, ApprovalRequest, AuditEvent, BootTimings as RsBootTimings,
     DEFAULT_UNKERNEL_VERSION, ExecOptions, ExecResult as RsExecResult, MonitorConfig, MountSpec,
     NetConfig, PortForward, ProcInfo as RsProcInfo, RamSnapshot as RsRamSnapshot,
@@ -68,7 +68,7 @@ fn open_keylog_file(path: &str) -> PyResult<Arc<Mutex<std::fs::File>>> {
     Ok(Arc::new(Mutex::new(f)))
 }
 
-fn make_audit_callback(cb: Py<PyAny>) -> unkernel_rs::AuditCallback {
+fn make_audit_callback(cb: Py<PyAny>) -> nonkernel_rs::AuditCallback {
     let cb = Arc::new(cb);
     Arc::new(move |ev: AuditEvent| {
         if let Ok(json_str) = serde_json::to_string(&ev) {
@@ -83,7 +83,7 @@ fn make_audit_callback(cb: Py<PyAny>) -> unkernel_rs::AuditCallback {
     })
 }
 
-fn make_approval_callback(cb: Py<PyAny>) -> unkernel_rs::ApprovalCallback {
+fn make_approval_callback(cb: Py<PyAny>) -> nonkernel_rs::ApprovalCallback {
     let cb = Arc::new(cb);
     Arc::new(move |req: &ApprovalRequest| -> ApprovalDecision {
         let json_str = match serde_json::to_string(req) {
@@ -1452,7 +1452,7 @@ fn run_mcp_stdio(
         forward_console: false,
         tcp_console: None,
     };
-    py.detach(move || unkernel_rs::mcp::run_mcp_stdio_in(cfg, snapshot_dir))
+    py.detach(move || nonkernel_rs::mcp::run_mcp_stdio_in(cfg, snapshot_dir))
         .map_err(to_py_err)
 }
 

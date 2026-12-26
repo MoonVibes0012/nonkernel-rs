@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/unkernel-rs
+      url: https://pypi.org/p/nonkernel-rs
     permissions:
       id-token: write # Exchange the job identity for a short-lived publishing credential.
     steps:

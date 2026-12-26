@@ -1285,7 +1285,7 @@ impl VmState {
                     .unwrap_or_else(|| format_err!("kernel entry returned"));
                 if err.root_cause().to_string() != "task_dead" {
                     eprintln!(
-                        "[unkernel-rs] {}: {err:#}",
+                        "[nonkernel-rs] {}: {err:#}",
                         std::thread::current().name().unwrap()
                     );
                     vm.trigger_exit(254);
@@ -1618,7 +1618,7 @@ fn build_linker(vm: &Arc<VmState>, store: &Store<TaskStore>) -> Result<Linker<Ta
                     }
                     None => {
                         if !vm.exited.load(Ordering::SeqCst) {
-                            eprintln!("[unkernel-rs] fatal: switch to unknown task {next:#x}");
+                            eprintln!("[nonkernel-rs] fatal: switch to unknown task {next:#x}");
                             vm.trigger_exit(254);
                         }
                         return Err(format_err!("vm_exited"));
@@ -1716,7 +1716,7 @@ fn build_linker(vm: &Arc<VmState>, store: &Store<TaskStore>) -> Result<Linker<Ta
         },
     )?;
     linker.func_wrap(
-        "unkernel_rs",
+        "nonkernel_rs",
         "atomic_wait32",
         |caller: Caller<'_, TaskStore>,
          base: u32,
@@ -1737,7 +1737,7 @@ fn build_linker(vm: &Arc<VmState>, store: &Store<TaskStore>) -> Result<Linker<Ta
         },
     )?;
     linker.func_wrap(
-        "unkernel_rs",
+        "nonkernel_rs",
         "atomic_wait64",
         |caller: Caller<'_, TaskStore>,
          base: u32,
@@ -2996,8 +2996,8 @@ fn load_cached_artifacts(
         distro_file: cfg.distro_file.clone(),
         cache_root: cache_root.to_path_buf(),
         unkernel_version: cfg.unkernel_version.clone(),
-        distro_pin: std::env::var("UNKERNEL_RS_DISTRO_SHA256").ok(),
-        bundle_pin: std::env::var("UNKERNEL_RS_BUNDLE_SHA256").ok(),
+        distro_pin: std::env::var("NONKERNEL_RS_DISTRO_SHA256").ok(),
+        bundle_pin: std::env::var("NONKERNEL_RS_BUNDLE_SHA256").ok(),
     };
 
     if !cfg.rebuild_cache
@@ -4379,7 +4379,7 @@ impl VmPool {
                             }
                             Err(e) => {
                                 if !q.closed {
-                                    eprintln!("[unkernel-rs] VmPool replenish failed: {e:#}");
+                                    eprintln!("[nonkernel-rs] VmPool replenish failed: {e:#}");
                                     drop(q);
                                     std::thread::sleep(Duration::from_millis(250));
                                     continue;

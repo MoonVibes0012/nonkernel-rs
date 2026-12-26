@@ -485,7 +485,7 @@ pub fn exec_subprocess(vsock: &Arc<VsockHost>, opts: &ExecOptions) -> Result<Exe
     })
 }
 
-/// Interactive PTY session over `kwtty` (for `unkernel-rs shell`).
+/// Interactive PTY session over `kwtty` (for `nonkernel-rs shell`).
 pub fn run_interactive_pty(
     vsock: &Arc<VsockHost>,
     cols: u16,
@@ -586,7 +586,7 @@ pub fn run_interactive_pty(
 /// Forwards host `stdin` -> guest `stdin` (with clean `FRAME_STDIN_EOF` on EOF),
 /// guest `stdout` -> host `stdout` (flushed immediately per frame, zero `\r\n` mangling),
 /// and guest `stderr` -> host `stderr`. Ideal for sandboxing JSON-RPC stdio MCP servers
-/// (`unkernel-rs wrap-mcp`).
+/// (`nonkernel-rs wrap-mcp`).
 pub fn run_stdio_pipes(vsock: &Arc<VsockHost>, opts: &ExecOptions) -> Result<i32> {
     use std::io::{Read, Write};
 

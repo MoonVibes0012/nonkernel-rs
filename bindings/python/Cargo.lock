@@ -985,6 +985,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "nonkernel-rs"
+version = "0.15.0"
+dependencies = [
+ "cap-fs-ext",
+ "cap-tempfile",
+ "clap",
+ "flate2",
+ "libc",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "ureq",
+ "url",
+ "wasm-encoder",
+ "wasmparser",
+ "wasmtime",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "nonkernel-rs-py"
+version = "0.15.0"
+dependencies = [
+ "nonkernel-rs",
+ "pyo3",
+ "serde_json",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1596,41 +1631,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unkernel-rs"
-version = "0.15.0"
-dependencies = [
- "cap-fs-ext",
- "cap-tempfile",
- "clap",
- "flate2",
- "libc",
- "rcgen",
- "ring",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "ureq",
- "url",
- "wasm-encoder",
- "wasmparser",
- "wasmtime",
- "webpki-roots 0.26.11",
-]
-
-[[package]]
-name = "unkernel-rs-py"
-version = "0.15.0"
-dependencies = [
- "pyo3",
- "serde_json",
- "unkernel-rs",
-]
 
 [[package]]
 name = "untrusted"

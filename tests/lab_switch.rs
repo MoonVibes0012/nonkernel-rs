@@ -1,9 +1,9 @@
+use nonkernel_rs::{ExecOptions, SwitchAttachment, VirtualSwitch, Vm, VmConfig};
 use std::fs::File;
-use unkernel_rs::{ExecOptions, SwitchAttachment, VirtualSwitch, Vm, VmConfig};
 
 #[test]
 fn multi_vm_virtual_l2_switch_ping_tcp_cut_reconnect_and_pcapng() {
-    let dir = std::env::temp_dir().join(format!("unkernel-rs-lab-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nonkernel-rs-lab-test-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let pcap_path = dir.join("lab.pcapng");
     let pcap_file = File::create(&pcap_path).expect("create pcapng");

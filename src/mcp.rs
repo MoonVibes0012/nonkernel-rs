@@ -141,7 +141,7 @@ impl SnapshotStore {
 
         file.seek(SeekFrom::Start(0))?;
         let mut ctx = ring::hmac::Context::with_key(&self.hmac_key);
-        ctx.update(b"unkernel-rs-mcp-snapshot-v1\0");
+        ctx.update(b"nonkernel-rs-mcp-snapshot-v1\0");
         ctx.update(name.as_bytes());
         ctx.update(b"\0");
         let mut buf = [0u8; 64 * 1024];
@@ -786,7 +786,7 @@ fn handle_request(state: &mut McpState, req: &Value) -> Option<Value> {
                         "tools": {}
                     },
                     "serverInfo": {
-                        "name": "unkernel-rs",
+                        "name": "nonkernel-rs",
                         "version": env!("CARGO_PKG_VERSION")
                     }
                 }

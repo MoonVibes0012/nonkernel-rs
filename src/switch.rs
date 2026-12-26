@@ -1,4 +1,4 @@
-//! Pure-Rust virtual Layer-2 Ethernet switch (`switch0`) for multi-VM `unkernel-rs` labs.
+//! Pure-Rust virtual Layer-2 Ethernet switch (`switch0`) for multi-VM `nonkernel-rs` labs.
 //!
 //! Connects 2+ Wasmtime Linux VMs over an in-process learning L2 Ethernet switch with:
 //! - Automatic MAC address learning, unicast forwarding, and broadcast/unknown-unicast flooding.
@@ -133,7 +133,7 @@ impl DelayedFrames {
     }
 }
 
-/// In-process learning Layer-2 Ethernet switch linking multiple `unkernel-rs` VMs.
+/// In-process learning Layer-2 Ethernet switch linking multiple `nonkernel-rs` VMs.
 pub struct VirtualSwitch {
     name: String,
     inner: Mutex<SwitchInner>,
