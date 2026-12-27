@@ -201,6 +201,7 @@ Upstream `unkernel` relies on V8/Node's experimental WebAssembly JSPI (`WebAssem
 ```bash
 # Download & SHA-256 verify pinned unkernel.wasm + alpine.erofs and build .cwasm cache
 nonkernel-rs fetch
+nonkernel-rs fetch --distro none --json
 
 # List downloaded distro images and their paths, including in offline sessions
 nonkernel-rs images

@@ -436,6 +436,10 @@ enum Commands {
     Fetch {
         #[command(flatten)]
         vm: CommonVmArgs,
+
+        /// Emit structured JSON instead of human-readable progress
+        #[arg(long)]
+        json: bool,
     },
 
     /// List locally cached distro images
@@ -926,7 +930,7 @@ fn main() -> ExitCode {
 fn run() -> Result<i32> {
     let cli = Cli::parse();
     match cli.command {
-        Commands::Fetch { vm } => cmd_fetch(vm),
+        Commands::Fetch { vm, json } => cmd_fetch(vm, json),
         Commands::Images { cache_dir } => cmd_images(cache_dir),
         Commands::Exec {
             vm,
@@ -1038,7 +1042,7 @@ fn run() -> Result<i32> {
     }
 }
 
-fn cmd_fetch(args: CommonVmArgs) -> Result<i32> {
+fn cmd_fetch(args: CommonVmArgs, json: bool) -> Result<i32> {
     let mut wt_cfg = Config::new();
     wt_cfg.wasm_threads(true);
     wt_cfg.shared_memory(true);
@@ -1065,26 +1069,41 @@ fn cmd_fetch(args: CommonVmArgs) -> Result<i32> {
         args.cpus,
     )?;
 
-    println!(
-        "Ready ({}) in {} ms\n  cache_dir: {}\n  cwasm:     {}\n  distro:    {}\n  initrd:    {} KiB",
-        if art.from_cwasm_cache {
-            "reused compiled kernel"
-        } else {
-            "compiled kernel"
-        },
-        art.load_ms,
-        art.cache_dir.display(),
-        if args.no_disk_cache {
-            "disabled".into()
-        } else {
-            art.cwasm_path.display().to_string()
-        },
-        art.distro_path
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "none".into()),
-        art.initrd.len() / 1024
-    );
+    let cwasm = if args.no_disk_cache {
+        None
+    } else {
+        Some(art.cwasm_path.display().to_string())
+    };
+    let distro = art.distro_path.as_ref().map(|p| p.display().to_string());
+
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "ok": true,
+                "status": if art.from_cwasm_cache { "reused_compiled_kernel" } else { "compiled_kernel" },
+                "load_ms": art.load_ms,
+                "cache_dir": art.cache_dir.display().to_string(),
+                "cwasm": cwasm,
+                "distro": distro,
+                "initrd_kib": art.initrd.len() / 1024,
+            })
+        );
+    } else {
+        println!(
+            "Ready ({}) in {} ms\n  cache_dir: {}\n  cwasm:     {}\n  distro:    {}\n  initrd:    {} KiB",
+            if art.from_cwasm_cache {
+                "reused compiled kernel"
+            } else {
+                "compiled kernel"
+            },
+            art.load_ms,
+            art.cache_dir.display(),
+            cwasm.as_deref().unwrap_or("disabled"),
+            distro.as_deref().unwrap_or("none"),
+            art.initrd.len() / 1024
+        );
+    }
     Ok(0)
 }
 
