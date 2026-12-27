@@ -758,6 +758,14 @@ enum GithubArtifactAction {
         #[arg(long)]
         token_env: Option<String>,
 
+        /// Expected SHA-256 hex digest of the downloaded artifact
+        #[arg(long)]
+        sha256: Option<String>,
+
+        /// Extract and audit an APK nested in the downloaded ZIP, or audit a direct APK
+        #[arg(long)]
+        audit: bool,
+
         /// Emit structured JSON
         #[arg(long)]
         json: bool,
@@ -992,21 +1000,7 @@ fn run() -> Result<i32> {
             GithubArtifactAction::List { repo, run_id, json } => {
                 cmd_github_artifact_list(&repo, run_id, json)
             }
-            GithubArtifactAction::Download {
-                repo,
-                run_id,
-                artifact,
-                output,
-                token_env,
-                json,
-            } => cmd_github_artifact_download(
-                &repo,
-                run_id,
-                &artifact,
-                &output,
-                token_env.as_deref(),
-                json,
-            ),
+            GithubArtifactAction::Download { .. } => cmd_github_artifact_download(action),
         },
         Commands::Shell { vm, user, cwd } => cmd_shell(vm, user, cwd),
         Commands::Serve { vm } => cmd_serve(vm),
@@ -1263,6 +1257,20 @@ fn validate_package_name(name: &str) -> Result<()> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
     if !ok {
         bail!("invalid --pkg name {name:?}; allowed characters are A-Z a-z 0-9 . _ - +");
+    }
+    Ok(())
+}
+
+fn is_android_apk_package_spec(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.to_ascii_lowercase().ends_with(".apk") || trimmed.to_ascii_lowercase().contains(".apk?")
+}
+
+fn reject_android_apk_package(name: &str) -> Result<()> {
+    if is_android_apk_package_spec(name) {
+        bail!(
+            "{name:?} adalah APK Android, bukan paket Alpine/Debian. Guest nonkernel tidak memiliki PackageManager, Bionic, JNI, atau framework Android. Gunakan `artifact-audit` untuk memeriksa artifact, lalu jalankan APK di perangkat/emulator Android."
+        );
     }
     Ok(())
 }
@@ -1540,6 +1548,7 @@ fn prepare_package_install(
         );
     }
     for name in packages {
+        reject_android_apk_package(name)?;
         validate_package_name(name)?;
     }
     let family = match cfg.distro.as_deref() {
@@ -2386,72 +2395,76 @@ fn audit_artifact(path: &std::path::Path, verify_crc: bool) -> Result<ArtifactAu
     Ok(report)
 }
 
+fn print_artifact_audit_report(report: &ArtifactAuditReport) {
+    println!("path: {}", report.path);
+    println!("sha256: {}", report.sha256);
+    println!("size_bytes: {}", report.size_bytes);
+    println!("kind: {}", report.kind);
+    if let Some(architecture) = report.architecture {
+        println!("architecture: {architecture}");
+    }
+    println!(
+        "runnable_in_guest: {}",
+        match report.runnable_in_guest {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "unknown",
+        }
+    );
+    if let Some(entries) = report.zip_entries {
+        println!("zip_entries: {entries}");
+    }
+    if let Some(crc) = report.crc_verified {
+        println!("crc_verified: {}", if crc { "yes" } else { "no" });
+    }
+    if !report.required_files.is_empty() {
+        println!("required_files: {}", report.required_files.join(", "));
+    }
+    if !report.missing_files.is_empty() {
+        println!("missing_files: {}", report.missing_files.join(", "));
+    }
+    if report.native_libraries.is_empty() {
+        println!("native_libraries: none");
+    } else {
+        println!("native_libraries:");
+        for library in &report.native_libraries {
+            println!(
+                "  - {} [{}] bionic={} interpreter={} size={}",
+                library.path,
+                library.architecture.as_deref().unwrap_or("unknown"),
+                library.android_bionic,
+                library.interpreter.as_deref().unwrap_or("-"),
+                library.size_bytes
+            );
+        }
+    }
+    if let Some(wine) = &report.wine_assets {
+        println!(
+            "wine_assets: entries={} tier={} loader={} wineserver={} box64={} jni={}",
+            wine.entries,
+            wine.tier.as_deref().unwrap_or("unknown"),
+            wine.has_wine_loader,
+            wine.has_wineserver,
+            wine.has_box64,
+            wine.has_jni
+        );
+    }
+    for warning in &report.warnings {
+        println!("warning: {warning}");
+    }
+    for error in &report.errors {
+        println!("error: {error}");
+    }
+    println!("recommendation: {}", report.recommendation);
+}
+
 fn cmd_artifact_audit(path: &str, json: bool, verify_crc: bool) -> Result<i32> {
     let report = audit_artifact(std::path::Path::new(path), verify_crc)?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        println!("path: {}", report.path);
-        println!("sha256: {}", report.sha256);
-        println!("size_bytes: {}", report.size_bytes);
-        println!("kind: {}", report.kind);
-        if let Some(architecture) = report.architecture {
-            println!("architecture: {architecture}");
-        }
-        println!(
-            "runnable_in_guest: {}",
-            match report.runnable_in_guest {
-                Some(true) => "yes",
-                Some(false) => "no",
-                None => "unknown",
-            }
-        );
-        if let Some(entries) = report.zip_entries {
-            println!("zip_entries: {entries}");
-        }
-        if let Some(crc) = report.crc_verified {
-            println!("crc_verified: {}", if crc { "yes" } else { "no" });
-        }
-        if !report.required_files.is_empty() {
-            println!("required_files: {}", report.required_files.join(", "));
-        }
-        if !report.missing_files.is_empty() {
-            println!("missing_files: {}", report.missing_files.join(", "));
-        }
-        if report.native_libraries.is_empty() {
-            println!("native_libraries: none");
-        } else {
-            println!("native_libraries:");
-            for library in &report.native_libraries {
-                println!(
-                    "  - {} [{}] bionic={} interpreter={} size={}",
-                    library.path,
-                    library.architecture.as_deref().unwrap_or("unknown"),
-                    library.android_bionic,
-                    library.interpreter.as_deref().unwrap_or("-"),
-                    library.size_bytes
-                );
-            }
-        }
-        if let Some(wine) = &report.wine_assets {
-            println!(
-                "wine_assets: entries={} tier={} loader={} wineserver={} box64={} jni={}",
-                wine.entries,
-                wine.tier.as_deref().unwrap_or("unknown"),
-                wine.has_wine_loader,
-                wine.has_wineserver,
-                wine.has_box64,
-                wine.has_jni
-            );
-        }
-        for warning in &report.warnings {
-            println!("warning: {warning}");
-        }
-        for error in &report.errors {
-            println!("error: {error}");
-        }
-        println!("recommendation: {}", report.recommendation);
+        print_artifact_audit_report(&report);
     }
 
     Ok(if report.errors.is_empty() { 0 } else { 1 })
@@ -2588,17 +2601,81 @@ fn cmd_github_artifact_list(repo: &str, run_id: u64, json: bool) -> Result<i32> 
     Ok(0)
 }
 
-fn cmd_github_artifact_download(
-    repo: &str,
-    run_id: u64,
-    selector: &str,
-    output: &std::path::Path,
-    token_env: Option<&str>,
-    json: bool,
-) -> Result<i32> {
-    let token = github_token(token_env);
-    let artifacts = list_github_artifacts(repo, run_id, token.as_deref())?;
-    let artifact = select_github_artifact(&artifacts, selector)?;
+struct Sha256Writer<W> {
+    inner: W,
+    hasher: Sha256,
+}
+
+impl<W: Write> Write for Sha256Writer<W> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buffer)?;
+        self.hasher.update(&buffer[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: Write> Sha256Writer<W> {
+    fn finalize(mut self) -> String {
+        let _ = self.inner.flush();
+        format!("{:x}", self.hasher.finalize())
+    }
+}
+
+fn normalize_sha256(expected: &str) -> Result<String> {
+    let value = expected.trim().to_ascii_lowercase();
+    if value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("expected SHA-256 must be 64 hexadecimal characters");
+    }
+    Ok(value)
+}
+
+fn extract_first_apk_from_zip(zip_path: &std::path::Path) -> Result<(tempfile::TempDir, PathBuf)> {
+    let file = std::fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.name()?.to_string();
+        if !entry.is_file() || !name.to_ascii_lowercase().ends_with(".apk") {
+            continue;
+        }
+
+        let temp_dir = tempfile::tempdir()?;
+        let file_name = std::path::Path::new(&name)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("app.apk");
+        let apk_path = temp_dir.path().join(file_name);
+        let mut output = std::fs::File::create(&apk_path)?;
+        io::copy(&mut entry, &mut output)?;
+        return Ok((temp_dir, apk_path));
+    }
+
+    bail!("downloaded ZIP does not contain an APK entry");
+}
+
+fn cmd_github_artifact_download(action: GithubArtifactAction) -> Result<i32> {
+    let GithubArtifactAction::Download {
+        repo,
+        run_id,
+        artifact: selector,
+        output,
+        token_env,
+        sha256: expected_sha256,
+        audit,
+        json,
+    } = action
+    else {
+        bail!("internal error: expected github-artifact download action");
+    };
+
+    let token = github_token(token_env.as_deref());
+    let artifacts = list_github_artifacts(&repo, run_id, token.as_deref())?;
+    let artifact = select_github_artifact(&artifacts, &selector)?;
 
     let output_path = if output.is_dir() {
         output.join(format!("{}.zip", artifact.name))
@@ -2609,24 +2686,65 @@ fn cmd_github_artifact_download(
         std::fs::create_dir_all(parent)?;
     }
 
+    let expected_sha256 = expected_sha256
+        .as_deref()
+        .map(normalize_sha256)
+        .transpose()?;
+
     let response = github_get(&artifact.archive_download_url, token.as_deref())?;
     let mut reader = response.into_reader();
-    let mut file = std::fs::File::create(&output_path)?;
-    let bytes = io::copy(&mut reader, &mut file)?;
+    let file = std::fs::File::create(&output_path)?;
+    let mut writer = Sha256Writer {
+        inner: file,
+        hasher: Sha256::new(),
+    };
+    let bytes = io::copy(&mut reader, &mut writer)?;
+    let actual_sha256 = writer.finalize();
+
+    if let Some(expected) = &expected_sha256
+        && &actual_sha256 != expected
+    {
+        let _ = std::fs::remove_file(&output_path);
+        bail!(
+            "SHA-256 mismatch for {}: expected {expected}, got {actual_sha256}",
+            artifact.name
+        );
+    }
+
+    let audit_report = if audit {
+        let (temp_dir, apk_path) = if output_path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("apk"))
+        {
+            (None, output_path.clone())
+        } else {
+            let (temp_dir, apk_path) = extract_first_apk_from_zip(&output_path)?;
+            (Some(temp_dir), apk_path)
+        };
+        let report = audit_artifact(&apk_path, true)?;
+        Some((temp_dir, report))
+    } else {
+        None
+    };
+    let audit_failed = audit_report
+        .as_ref()
+        .is_some_and(|(_, report)| !report.errors.is_empty());
 
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "repo": repo,
-                "run_id": run_id,
-                "artifact_id": artifact.id,
-                "name": artifact.name,
-                "size_bytes": artifact.size_in_bytes,
-                "downloaded_bytes": bytes,
-                "path": output_path.to_string_lossy(),
-            })
-        );
+        let mut payload = serde_json::json!({
+            "repo": repo,
+            "run_id": run_id,
+            "artifact_id": artifact.id,
+            "name": artifact.name,
+            "size_bytes": artifact.size_in_bytes,
+            "downloaded_bytes": bytes,
+            "sha256": actual_sha256,
+            "path": output_path.to_string_lossy(),
+        });
+        if let Some((_, report)) = &audit_report {
+            payload["audit"] = serde_json::to_value(report)?;
+        }
+        println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
         println!(
             "downloaded {} ({} bytes) to {}",
@@ -2634,8 +2752,13 @@ fn cmd_github_artifact_download(
             bytes,
             output_path.display()
         );
+        println!("sha256: {actual_sha256}");
+        if let Some((_, report)) = &audit_report {
+            print_artifact_audit_report(report);
+        }
     }
-    Ok(0)
+
+    Ok(if audit_failed { 1 } else { 0 })
 }
 
 struct RawModeGuard {
@@ -4777,6 +4900,25 @@ NONKERNEL_DIAG_REPORT_END"#;
                 .iter()
                 .any(|w| w.contains("libwineserver.so"))
         );
+    }
+
+    #[test]
+    fn android_apk_package_spec_is_rejected_before_package_name_validation() {
+        assert!(is_android_apk_package_spec("app-debug.apk"));
+        assert!(is_android_apk_package_spec("/tmp/app-debug.APK"));
+        assert!(!is_android_apk_package_spec("python3"));
+        assert!(reject_android_apk_package("app-debug.apk").is_err());
+        assert!(reject_android_apk_package("python3").is_ok());
+    }
+
+    #[test]
+    fn expected_sha256_is_normalized_and_validated() {
+        assert_eq!(
+            normalize_sha256(&format!("{:064x}", 0x1234)).unwrap(),
+            format!("{:064x}", 0x1234)
+        );
+        assert!(normalize_sha256("not-a-hash").is_err());
+        assert!(normalize_sha256(&"a".repeat(63)).is_err());
     }
 
     #[test]

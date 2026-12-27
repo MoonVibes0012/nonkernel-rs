@@ -268,6 +268,10 @@ export GITHUB_TOKEN=...
 nonkernel-rs github-artifact list MoonVibes0012/ExeStart 51983144728
 nonkernel-rs github-artifact download MoonVibes0012/ExeStart 51983144728 \
   exestart-debug-apk-with-wine ./artifacts --json
+# Optional: verify the downloaded ZIP and automatically extract/audit a nested APK
+nonkernel-rs github-artifact download MoonVibes0012/ExeStart 51983144728 \
+  exestart-debug-apk-with-wine ./artifacts \
+  --sha256 <expected-sha256> --audit --json
 unzip -q ./artifacts/exestart-debug-apk-with-wine.zip -d ./artifacts/extracted
 nonkernel-rs artifact-audit \
   ./artifacts/extracted/app/build/outputs/apk/debug/app-debug.apk --json
