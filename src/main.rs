@@ -2041,10 +2041,17 @@ struct ArtifactCompatibility {
 
 fn machine_name(machine: u16) -> Option<&'static str> {
     match machine {
+        // PE machine types.
         0x014c => Some("x86_32"),
         0x8664 => Some("x86_64"),
-        0x00b7 | 0xaa64 => Some("aarch64"),
+        0xaa64 => Some("aarch64"),
         0xa641 => Some("arm64ec"),
+        0x01c4 => Some("arm32"),
+        // ELF machine types.
+        0x03 => Some("x86_32"),
+        0x3e => Some("x86_64"),
+        0x28 => Some("arm32"),
+        0xb7 => Some("aarch64"),
         _ => None,
     }
 }
@@ -2102,22 +2109,39 @@ fn classify_artifact(path: &std::path::Path, head: &[u8]) -> ArtifactCompatibili
             };
         }
 
+        let class_name = match class {
+            Some(1) => "ELF32",
+            Some(2) => "ELF64",
+            _ => "ELF dengan kelas tidak dikenal",
+        };
         let runnable = architecture == Some("aarch64") && class == Some(2);
+        let reason = if runnable {
+            "ELF AArch64 Linux dengan interpreter non-Android; secara arsitektur cocok dengan guest."
+                .to_string()
+        } else if let Some(arch) = architecture {
+            format!(
+                "{class_name} {arch} Linux tidak cocok dengan guest AArch64; guest tidak menjalankan binary x86_64/x86/ARM32 secara native."
+            )
+        } else {
+            format!(
+                "{class_name} Linux dengan arsitektur tidak dikenal; tidak dapat dipastikan kompatibilitasnya."
+            )
+        };
+        let recommendation = if runnable {
+            "Coba `nonkernel-rs exec --offline -- <binary>` atau `install-diagnose` bila perlu paket."
+                .to_string()
+        } else if architecture == Some("x86_64") || architecture == Some("x86_32") {
+            "Jalankan pada host Linux x86_64/x86 yang sesuai, atau build ulang untuk AArch64. Box64 pada guest AArch64 tidak tersedia sebagai runtime Windows/PE.".to_string()
+        } else {
+            "Gunakan binary AArch64 Linux, atau jalankan pada sistem yang sesuai.".to_string()
+        };
         return ArtifactCompatibility {
             path: path.to_string_lossy().into_owned(),
             kind: "linux-elf",
             architecture,
             runnable_in_guest: Some(runnable),
-            reason: if runnable {
-                "ELF AArch64 Linux dengan interpreter non-Android; secara arsitektur cocok dengan guest.".into()
-            } else {
-                "ELF Linux ini tidak cocok dengan arsitektur/kelas guest AArch64 atau tidak dapat diidentifikasi sebagai ELF64.".into()
-            },
-            recommendation: if runnable {
-                "Coba `nonkernel-rs exec --offline -- <binary>` atau `install-diagnose` bila perlu paket.".into()
-            } else {
-                "Gunakan binary AArch64 Linux, atau jalankan pada sistem yang sesuai.".into()
-            },
+            reason,
+            recommendation,
         };
     }
 
@@ -4858,6 +4882,18 @@ NONKERNEL_DIAG_REPORT_END"#;
         let linux = classify_artifact(&linux_path, &linux_elf);
         assert_eq!(linux.kind, "linux-elf");
         assert_eq!(linux.runnable_in_guest, Some(true));
+
+        let mut x86_elf = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
+        x86_elf.resize(20, 0);
+        x86_elf[18] = 0x3e;
+        x86_elf[19] = 0;
+        x86_elf.extend_from_slice(b"/lib64/ld-linux-x86-64.so.2\0");
+        let x86_path = dir.path().join("exestart-cli");
+        let x86 = classify_artifact(&x86_path, &x86_elf);
+        assert_eq!(x86.kind, "linux-elf");
+        assert_eq!(x86.architecture, Some("x86_64"));
+        assert_eq!(x86.runnable_in_guest, Some(false));
+        assert!(x86.reason.contains("x86_64"));
     }
 
     #[test]
