@@ -46,3 +46,10 @@ Every CLI subcommand (`fetch`, `images`, `exec`, `install-diagnose`,
 `doctor`, `lab`, `replay`) has a headless
 verification row in `examples/SANDBOX_NOTES.md`; the Rust suite and the Python
 wheel/pytest suite are the required gates before pushing.
+
+## Playbooks
+
+- `KNOWLEDGE_GRAPH.md` — architecture knowledge graph snapshot (29 Dec 2026).
+- `RENCANA.md` — execution protocol: Definition of Ready/Done, test matrix, error handling, bug register.
+- `HEMAT_TOKEN.md` — compact agent-output rules.
+- `DESAIN_UI.md` — UI/UX standards (see §11.3 for CLI output).
